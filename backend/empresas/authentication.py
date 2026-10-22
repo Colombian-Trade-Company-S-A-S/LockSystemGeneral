@@ -7,8 +7,9 @@ portador de contexto (empresa + permisos) para que toda la lógica existente de
 televisores —`acotar()`, `CanOperate`, `empresa_destino()`— funcione sin cambios.
 
 Por eso su `pk` es None: nunca debe guardarse como llave foránea de auditoría
-(ver `usuario_para_auditoria` en las vistas). El registro de quién actuó, para
-las acciones por API-key, queda con usuario vacío + la IP.
+(ver `usuario_para_auditoria` en las vistas). Quién actuó, en las acciones por
+API-key, lo dice la propia clave: DRF la deja en `request.auth`, y de ahí la
+toma la bitácora central (ver auditoria/contexto.py).
 """
 from __future__ import annotations
 
@@ -18,27 +19,11 @@ from rest_framework.authentication import BaseAuthentication, get_authorization_
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.throttling import SimpleRateThrottle
 
+from common.red import ip_cliente
+
 from .models import ApiKey
 
 KEYWORD = 'Api-Key'
-
-# Nº de proxies de confianza delante de la app. En Render hay 1: su balanceador
-# añade la IP real del cliente como ÚLTIMA entrada de X-Forwarded-For. Por eso,
-# para un control de seguridad, se lee desde la derecha y NO la primera entrada
-# (que el cliente puede falsificar mandando su propio X-Forwarded-For).
-PROXIES_DE_CONFIANZA = 1
-
-
-def _ip_cliente(request) -> str | None:
-    """IP real del cliente para la lista blanca, a prueba de X-Forwarded-For
-    falsificado, asumiendo `PROXIES_DE_CONFIANZA` saltos de confianza."""
-    xff = request.META.get('HTTP_X_FORWARDED_FOR')
-    if xff:
-        partes = [p.strip() for p in xff.split(',') if p.strip()]
-        if partes:
-            idx = len(partes) - PROXIES_DE_CONFIANZA
-            return partes[idx] if 0 <= idx < len(partes) else partes[0]
-    return request.META.get('REMOTE_ADDR')
 
 
 class ApiKeyUser:
@@ -107,7 +92,7 @@ class ApiKeyAuthentication(BaseAuthentication):
 
         if api_key.expirada:
             raise AuthenticationFailed('Esta API key expiró.')
-        if not api_key.ip_permitida(_ip_cliente(request)):
+        if not api_key.ip_permitida(ip_cliente(request)):
             # No se dice "IP no permitida" para no confirmar que la clave es
             # válida a quien la usa desde una IP no autorizada.
             raise invalida

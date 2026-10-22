@@ -1,0 +1,5 @@
+# Carpeta local de ajustes y trazabilidad (no se sube al repo)
+/settings/
+
+# Logs de depuración: suelen llevar hosts, llaves de acceso y correos reales.
+*.log

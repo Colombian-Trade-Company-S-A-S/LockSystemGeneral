@@ -45,6 +45,12 @@ services:
       - key: SESSION_IDLE_TIMEOUT_MINUTES
         value: "1"
 
+      # Proxies delante de la app: el balanceador de Render es 1. Decide qué IP
+      # de X-Forwarded-For se toma como la del cliente en la auditoría y en la
+      # lista blanca de API-keys (ver backend/common/red.py).
+      - key: PROXIES_DE_CONFIANZA
+        value: "1"
+
       # Origen del frontend, para la allowlist de CORS.
       # Ej: https://lockingsystem-web.onrender.com
       - key: CORS_ALLOWED_ORIGINS

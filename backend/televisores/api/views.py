@@ -1,8 +1,13 @@
+from django.db import transaction
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from auditoria.contexto import Contexto
+from auditoria.models import Evento
+from auditoria.services import registrar
+from common.red import ip_cliente
 from empresas.scoping import EmpresaScopedViewSetMixin, acotar
 from televisores.models import Televisor
 from users.permissions import CanOperate, IsNotGlobalAdmin
@@ -18,14 +23,6 @@ from televisores.portal.client import (
 )
 
 from .imports import importar_televisores
-
-
-def client_ip(request) -> str | None:
-    """IP del cliente, considerando un posible proxy inverso (X-Forwarded-For)."""
-    xff = request.META.get('HTTP_X_FORWARDED_FOR')
-    if xff:
-        return xff.split(',')[0].strip()
-    return request.META.get('REMOTE_ADDR')
 
 
 def usuario_para_auditoria(request):
@@ -276,33 +273,58 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
         # El proveedor resuelve el passcode y ya lo deja marcado como usado:
         # por Device Lock API con `marcar_pincodes_usados`, por Portal API al
         # generarlo (`POST /devices/pincode` entrega y consume en una llamada).
+        error = None
         try:
             pin_code = proveedor().usar_pincode(tv, passcode)
         except ValueError as e:
             # MAC con formato que el portal no acepta.
-            return Response(
+            error = Response(
                 {'detail': str(e) or 'La dirección MAC no es válida.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except PortalPasscodeInvalido:
-            return Response(
+            error = Response(
                 {'detail': 'No hay un Código Pin disponible para ese Código de Acceso.'},
                 status=status.HTTP_404_NOT_FOUND,
             )
         except PortalDispositivoNoExiste as e:
-            return Response({'detail': str(e)}, status=status.HTTP_404_NOT_FOUND)
+            error = Response({'detail': str(e)}, status=status.HTTP_404_NOT_FOUND)
         except PortalError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+            error = Response({'detail': str(e)}, status=status.HTTP_502_BAD_GATEWAY)
 
-        registro = PinCodeUsado.objects.create(
-            empresa=tv.empresa,
-            televisor=tv,
-            mac_address=tv.mac_address,
-            passcode=passcode,
-            pin_code=pin_code,
-            usuario=usuario_para_auditoria(request),
-            ip=client_ip(request),
-        )
+        contexto = Contexto.de(request)
+        if error is not None:
+            # El intento fallido también queda: probar Códigos de Acceso al azar
+            # es justo lo que esta bitácora tiene que dejar ver.
+            registrar(
+                'pin_entregado',
+                contexto,
+                resultado=Evento.FALLO,
+                objeto=tv,
+                detalle={'passcode': passcode, 'motivo': error.data['detail']},
+            )
+            return error
+
+        # Bitácora propia y evento central en la misma transacción: no puede
+        # quedar un pin entregado que la auditoría no conozca, ni al revés.
+        # El pin NO se copia al evento (ya vive en PinCodeUsado; ver H-14):
+        # basta con apuntar al registro.
+        with transaction.atomic():
+            registro = PinCodeUsado.objects.create(
+                empresa=tv.empresa,
+                televisor=tv,
+                mac_address=tv.mac_address,
+                passcode=passcode,
+                pin_code=pin_code,
+                usuario=usuario_para_auditoria(request),
+                ip=contexto.ip,
+            )
+            registrar(
+                'pin_entregado',
+                contexto,
+                objeto=tv,
+                detalle={'passcode': passcode, 'registro_pin': registro.pk},
+            )
         return Response({
             'passcode': passcode,
             'pin_code': pin_code,
@@ -326,7 +348,7 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
         tv.save(update_fields=['inhabilitado'])
 
         job = lanzar_sync_job(
-            tv, inhabilitar, usuario=usuario_para_auditoria(request), ip=client_ip(request)
+            tv, inhabilitar, usuario=usuario_para_auditoria(request), ip=ip_cliente(request)
         )
         return Response(
             {
@@ -480,7 +502,7 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
                 resumen,
                 empresa=empresa,
                 usuario=usuario_para_auditoria(request),
-                ip=client_ip(request),
+                ip=ip_cliente(request),
             )
             if cambiados
             else None

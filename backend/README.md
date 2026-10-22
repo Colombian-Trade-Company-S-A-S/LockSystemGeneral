@@ -68,8 +68,13 @@ porque contiene secretos. En un equipo nuevo hay que crearlo con estas claves:
 ```ini
 # --- Núcleo ---
 SECRET_KEY=            # genérala con el comando de abajo
-DEBUG=True
+DEBUG=True             # sin esta línea DEBUG queda apagado (False)
 ALLOWED_HOSTS=localhost,127.0.0.1
+
+# --- Origen de las peticiones (auditoría) ---
+# Proxies delante de la app. 0 en local (sin proxy): la IP es la de la
+# conexión y X-Forwarded-For se ignora. 1 en Render (valor por defecto).
+PROXIES_DE_CONFIANZA=0
 
 # --- JWT ---
 JWT_SIGNING_KEY=       # opcional; si se omite usa SECRET_KEY

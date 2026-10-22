@@ -31,7 +31,9 @@ SECRET_KEY = os.getenv(
 )
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
+# Apagado salvo que el entorno lo encienda: olvidar la variable en un servidor
+# tiene que dejarlo cerrado, no con trazas y el navegador de la API expuestos.
+DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
 ALLOWED_HOSTS = [
     h.strip() for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()
@@ -71,6 +73,7 @@ INSTALLED_APPS = [
     'users',
     'api',
     'televisores',
+    'auditoria',  # bitácora central de eventos (quién, qué, cuándo, desde dónde)
 ]
 
 # Modelo de usuario personalizado (login por email, PK UUID).
@@ -453,6 +456,22 @@ CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = 'Lax'
 # Confía en el proxy inverso para detectar HTTPS (típico en despliegues).
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# Nº de proxies de confianza delante de la app. Decide qué entrada de
+# X-Forwarded-For es la IP real del cliente (ver common/red.py), y con ella la
+# lista blanca de las API-keys y la IP de toda la auditoría.
+#   1 -> Render: su balanceador añade la IP del cliente al final de la cabecera.
+#   0 -> sin proxy (desarrollo local): se usa la IP de la conexión y la
+#        cabecera se ignora, porque cualquier valor en ella lo puso el cliente.
+# Un valor mayor que los proxies reales vuelve a hacer falsificable la IP.
+def _proxies_de_confianza() -> int:
+    try:
+        return max(int(os.getenv('PROXIES_DE_CONFIANZA', '1')), 0)
+    except ValueError:
+        return 1
+
+
+PROXIES_DE_CONFIANZA = _proxies_de_confianza()
 
 # Refuerzos que solo tienen sentido con HTTPS (producción).
 if not DEBUG:
