@@ -37,7 +37,7 @@ export interface CrearApiKeyInput {
   nombre: string
   /** Opcional. Endurecimiento: solo estas IPs/rangos podrán usar la clave. */
   ips_permitidas?: string
-  /** Opcional. Endurecimiento: fecha ISO de caducidad. */
+  /** Opcional. Endurecimiento: día de caducidad (AAAA-MM-DD); caduca a las 00:00. */
   expira?: string | null
 }
 

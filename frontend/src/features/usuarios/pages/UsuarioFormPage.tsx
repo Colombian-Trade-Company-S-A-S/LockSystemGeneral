@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { CircleAlert, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { CircleAlert, Loader2 } from 'lucide-react'
 import {
   useActualizarUsuario,
   useCrearUsuario,
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { PasswordInput } from '@/components/ui/password-input'
 import {
   Select,
   SelectContent,
@@ -73,7 +74,6 @@ export function UsuarioFormPage() {
   const [lastName, setLastName] = useState('')
   const [role, setRole] = useState<Role>('consulta')
   const [isActive, setIsActive] = useState(true)
-  const [showPassword, setShowPassword] = useState(false)
 
   // Solo el administrador general elige (y cambia) la empresa. Para los demás
   // el campo ni existe: al crear, el backend asigna la suya; al editar, rechaza
@@ -130,11 +130,21 @@ export function UsuarioFormPage() {
       return
     }
 
+    // Nombres y apellidos son obligatorios, igual que en el perfil propio: una
+    // cuenta sin nombre queda a medio identificar en la tabla y en la auditoría.
+    const faltan: Record<string, string> = {}
+    if (!firstName.trim()) faltan.first_name = 'Los nombres son obligatorios.'
+    if (!lastName.trim()) faltan.last_name = 'Los apellidos son obligatorios.'
+    if (Object.keys(faltan).length > 0) {
+      setFieldErrors(faltan)
+      return
+    }
+
     try {
       if (isEdit) {
         await actualizarUsuario.mutateAsync({
-          first_name: firstName,
-          last_name: lastName,
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
           role,
           is_active: isActive,
           ...(eligeEmpresa && empresaId ? { empresa: empresaId } : {}),
@@ -143,8 +153,8 @@ export function UsuarioFormPage() {
         await crearUsuario.mutateAsync({
           email,
           password,
-          first_name: firstName,
-          last_name: lastName,
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
           role,
           ...(eligeEmpresa ? { empresa: empresaId } : {}),
         })
@@ -216,32 +226,14 @@ export function UsuarioFormPage() {
             {!isEdit && (
               <div className="grid gap-2">
                 <Label htmlFor="password">Contraseña</Label>
-                <div className="relative">
-                  <Input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Mínimo 10 caracteres"
-                    autoComplete="new-password"
-                    required
-                    className="pr-10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                    aria-pressed={showPassword}
-                    tabIndex={-1}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="size-4" />
-                    ) : (
-                      <Eye className="size-4" />
-                    )}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Mínimo 10 caracteres"
+                  autoComplete="new-password"
+                  required
+                />
                 <FieldError msg={fieldErrors.password} />
               </div>
             )}
@@ -249,32 +241,14 @@ export function UsuarioFormPage() {
             {!isEdit && (
               <div className="grid gap-2">
                 <Label htmlFor="confirm_password">Confirmar contraseña</Label>
-                <div className="relative">
-                  <Input
-                    id="confirm_password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repite la contraseña"
-                    autoComplete="new-password"
-                    required
-                    className="pr-10"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                    aria-pressed={showPassword}
-                    tabIndex={-1}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="size-4" />
-                    ) : (
-                      <Eye className="size-4" />
-                    )}
-                  </button>
-                </div>
+                <PasswordInput
+                  id="confirm_password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repite la contraseña"
+                  autoComplete="new-password"
+                  required
+                />
                 <FieldError msg={fieldErrors.confirmPassword} />
               </div>
             )}
@@ -286,6 +260,8 @@ export function UsuarioFormPage() {
                   id="first_name"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
+                  required
+                  aria-invalid={Boolean(fieldErrors.first_name)}
                 />
                 <FieldError msg={fieldErrors.first_name} />
               </div>
@@ -295,6 +271,8 @@ export function UsuarioFormPage() {
                   id="last_name"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
+                  required
+                  aria-invalid={Boolean(fieldErrors.last_name)}
                 />
                 <FieldError msg={fieldErrors.last_name} />
               </div>

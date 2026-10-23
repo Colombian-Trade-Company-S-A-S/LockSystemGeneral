@@ -6,8 +6,11 @@ suya.
 """
 from __future__ import annotations
 
+from datetime import datetime, time
+
 from django.db.models import Count
 from django.db.models.deletion import ProtectedError
+from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -17,6 +20,7 @@ from users.permissions import IsSuperAdmin
 
 from .serializers import (
     ApiKeyCreadaSerializer,
+    ApiKeyCrearSerializer,
     ApiKeySerializer,
     EmpresaSerializer,
 )
@@ -58,19 +62,22 @@ class EmpresaViewSet(viewsets.ModelViewSet):
     def api_keys(self, request, pk=None):
         empresa = self.get_object()
         if request.method == 'POST':
-            nombre = str(request.data.get('nombre', '')).strip()
-            if not nombre:
-                return Response(
-                    {'nombre': 'Ponle un nombre para identificar al integrador.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            entrada = ApiKeyCrearSerializer(data=request.data)
+            entrada.is_valid(raise_exception=True)
+            datos = entrada.validated_data
             # Endurecimiento opcional: si no se envían, la clave queda sin
             # restricción de IP y sin caducidad (el uso documentado por defecto).
+            # La fecha caduca a las 00:00 de ese día, hora local.
+            expira = datos.get('expira')
             api_key, clave = ApiKey.generar(
                 empresa=empresa,
-                nombre=nombre,
-                ips_permitidas=str(request.data.get('ips_permitidas', '')),
-                expira=request.data.get('expira') or None,
+                nombre=datos['nombre'],
+                ips_permitidas=datos['ips_permitidas'],
+                expira=(
+                    timezone.make_aware(datetime.combine(expira, time.min))
+                    if expira
+                    else None
+                ),
             )
             # La clave en claro SOLO viaja en esta respuesta; después no se puede
             # recuperar (en la base queda su hash). Si se pierde, se genera otra.

@@ -2,6 +2,8 @@ from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models
 
+from .validadores import MacInvalida, normalizar_mac, validar_mac, validar_serial
+
 # Un número de crédito: solo dígitos, hasta 60 (se guarda como texto porque
 # 60 dígitos no caben en ningún entero de base de datos).
 validar_numero_credito = RegexValidator(
@@ -29,9 +31,16 @@ class Televisor(models.Model):
     # un aparato físico y el portal WhaleTV es una sola cuenta compartida: el
     # mismo equipo no puede pertenecer a dos empresas a la vez. Si otra empresa
     # intenta registrarlo, se rechaza sin decirle de quién es (ver serializers).
-    mac_address = models.CharField('Dirección MAC', max_length=50, unique=True)
+    # Formato de ambos: televisores/validadores.py (una regla para todas las vías).
+    mac_address = models.CharField(
+        'Dirección MAC', max_length=50, unique=True, validators=[validar_mac]
+    )
     serial_number = models.CharField(
-        'Número de serie', max_length=50, blank=True, default=''
+        'Número de serie',
+        max_length=50,
+        blank=True,
+        default='',
+        validators=[validar_serial],
     )
     numero_credito = models.CharField(
         'Número de crédito',
@@ -72,11 +81,18 @@ class Televisor(models.Model):
         return self.mac_address
 
     def save(self, *args, **kwargs):
-        # Normaliza la MAC a mayúsculas para dedupe/búsqueda consistente.
+        # Normaliza la MAC a su forma canónica (XX:XX:…) para dedupe/búsqueda
+        # consistente. Si no tiene formato de MAC se deja en mayúsculas sin
+        # más: rechazarla es trabajo de la validación, no de save().
         if self.mac_address:
-            self.mac_address = self.mac_address.strip().upper()
+            try:
+                self.mac_address = normalizar_mac(self.mac_address)
+            except MacInvalida:
+                self.mac_address = self.mac_address.strip().upper()
         if self.serial_number:
-            self.serial_number = self.serial_number.strip()
+            # Mayúsculas como la MAC: así ABC123 y abc123 no entran como dos
+            # equipos distintos.
+            self.serial_number = self.serial_number.strip().upper()
         if self.eui64:
             self.eui64 = self.eui64.strip().upper()
         super().save(*args, **kwargs)

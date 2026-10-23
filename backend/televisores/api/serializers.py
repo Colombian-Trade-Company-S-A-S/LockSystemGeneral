@@ -7,6 +7,12 @@ from televisores.models import (
     SyncJob,
     Televisor,
 )
+from televisores.validadores import (
+    MacInvalida,
+    SerialInvalido,
+    normalizar_mac,
+    normalizar_serial,
+)
 
 
 # La MAC y el serial son únicos en todo el sistema, no dentro de la empresa. El
@@ -41,7 +47,10 @@ class TelevisorSerializer(serializers.ModelSerializer):
         }
 
     def validate_mac_address(self, value: str) -> str:
-        value = value.strip().upper()
+        try:
+            value = normalizar_mac(value)
+        except MacInvalida as e:
+            raise serializers.ValidationError(str(e)) from e
         if not value:
             raise serializers.ValidationError('La dirección MAC es obligatoria.')
         # Unicidad global (ignorando el propio registro al editar). Ojo: se
@@ -55,7 +64,13 @@ class TelevisorSerializer(serializers.ModelSerializer):
         return value
 
     def validate_serial_number(self, value: str) -> str:
-        value = (value or '').strip()
+        # Aplica igual al alta y a la edición: el hallazgo de QA salió por las
+        # dos vías. Un serial heredado que no cumpla bloquea el guardado hasta
+        # corregirlo, que es justo lo que se busca.
+        try:
+            value = normalizar_serial(value)
+        except SerialInvalido as e:
+            raise serializers.ValidationError(str(e)) from e
         if not value:
             return value
         # `iexact` es más estricto que el índice único de la base de datos (que

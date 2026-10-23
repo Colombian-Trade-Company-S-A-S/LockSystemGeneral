@@ -12,8 +12,15 @@ import io
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models.functions import Upper
 
 from televisores.models import Televisor
+from televisores.validadores import (
+    MacInvalida,
+    SerialInvalido,
+    normalizar_mac,
+    normalizar_serial,
+)
 
 COLUMNAS = ('mac_address', 'serial_number', 'numero_credito')
 
@@ -99,10 +106,16 @@ def importar_televisores(nombre: str, data: bytes, empresa) -> dict:
         mac = valores.get('mac_address', '').upper()
         if not mac:
             continue  # fila vacía
-        if len(mac) > 50:
-            # bulk_create aborta el lote entero ante un error de la base de
-            # datos, así que esto se valida aquí y no en el INSERT.
-            errores.append(f'Fila {n} ({mac[:20]}…): la MAC supera los 50 caracteres.')
+        # bulk_create aborta el lote entero ante un error de la base de datos,
+        # y full_clean excluye la MAC más abajo: el formato de la MAC y el del
+        # serial se validan aquí, fila por fila. El serial se normaliza ya
+        # (mayúsculas) porque con esa forma se busca si está tomado.
+        try:
+            mac = normalizar_mac(mac)
+            if 'serial_number' in valores:
+                valores['serial_number'] = normalizar_serial(valores['serial_number'])
+        except (MacInvalida, SerialInvalido) as e:
+            errores.append(f'Fila {n} ({mac[:20]}): {e}')
             continue
         if mac not in deseado:
             orden.append(mac)
@@ -130,11 +143,12 @@ def importar_televisores(nombre: str, data: bytes, empresa) -> dict:
         deseado[mac]['valores'].get('serial_number', '').strip()
         for mac in orden
     } - {''}
+    # Upper() por los seriales que se guardaron antes de normalizar a mayúsculas.
     seriales_tomados = {
         s.upper(): tv_mac
-        for s, tv_mac in Televisor.objects.filter(
-            serial_number__in=seriales_pedidos
-        ).values_list('serial_number', 'mac_address')
+        for s, tv_mac in Televisor.objects.annotate(_su=Upper('serial_number'))
+        .filter(_su__in=seriales_pedidos)
+        .values_list('serial_number', 'mac_address')
     }
 
     nuevos: list[Televisor] = []
@@ -189,7 +203,7 @@ def importar_televisores(nombre: str, data: bytes, empresa) -> dict:
     # bulk_create y bulk_update no llaman a save().
     for tv in (*nuevos, *actualizar):
         tv.mac_address = tv.mac_address.strip().upper()
-        tv.serial_number = (tv.serial_number or '').strip()
+        tv.serial_number = (tv.serial_number or '').strip().upper()
         tv.eui64 = (tv.eui64 or '').strip().upper()
 
     campos_editables = [c for c in ('serial_number', 'numero_credito') if c in campos]

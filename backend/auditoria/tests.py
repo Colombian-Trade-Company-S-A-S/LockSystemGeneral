@@ -113,6 +113,14 @@ class RegistrarTests(BaseTenancyTests):
 class PinEntregadoTests(BaseTenancyTests):
     """El evento de punta a punta del bloque 1: la entrega de un Código Pin."""
 
+    def setUp(self):
+        super().setUp()
+        # Entregar el pin lanza la sincronización en un hilo; aquí no se prueba
+        # el portal, solo que el job quede creado.
+        hilo = mock.patch('televisores.sync_runner.threading.Thread')
+        hilo.start()
+        self.addCleanup(hilo.stop)
+
     def _usar(self, proveedor, url, **extra):
         proveedor.return_value.usar_pincode.return_value = '987654'
         return self.client.post(url, {'passcode': '1111'}, format='json', **extra)
@@ -136,7 +144,8 @@ class PinEntregadoTests(BaseTenancyTests):
         # La bitácora propia de pines también deja de guardar la IP falsificada.
         self.assertEqual(registro.ip, '190.1.1.1')
         # El evento apunta al registro, pero el pin no se copia.
-        self.assertEqual(evento.detalle, {'passcode': '1111', 'registro_pin': registro.pk})
+        self.assertEqual(evento.detalle['registro_pin'], registro.pk)
+        self.assertNotIn('987654', str(evento.detalle))
 
     def test_el_pin_por_api_key_queda_atribuido_a_la_clave(self, proveedor):
         api_key, clave = ApiKey.generar(empresa=self.google, nombre='ERP Google')
@@ -164,6 +173,42 @@ class PinEntregadoTests(BaseTenancyTests):
         evento = Evento.objects.get(accion='pin_entregado')
         self.assertEqual(evento.resultado, Evento.FALLO)
         self.assertEqual(evento.detalle['passcode'], '0000')
+
+    def test_el_pin_deja_el_televisor_habilitado_y_lo_sincroniza(self, proveedor):
+        # QA EXUS: el equipo quedaba desbloqueado y la consola seguía diciendo
+        # Inhabilitado.
+        self.tv_google.inhabilitado = True
+        self.tv_google.save(update_fields=['inhabilitado'])
+        self.client.force_authenticate(self.user_google)
+        resp = self._usar(
+            proveedor, reverse('televisor-pincode-usar', args=[self.tv_google.pk])
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(resp.data['inhabilitado'])
+        self.tv_google.refresh_from_db()
+        self.assertFalse(self.tv_google.inhabilitado)
+        job = self.tv_google.sync_jobs.get()
+        self.assertEqual(resp.data['job'], job.pk)
+        self.assertFalse(job.inhabilitar)
+        self.assertEqual(job.usuario, self.user_google)
+        evento = Evento.objects.get(accion='pin_entregado')
+        self.assertEqual(evento.detalle['antes'], {'inhabilitado': True})
+
+    def test_un_codigo_invalido_no_toca_el_estado(self, proveedor):
+        proveedor.return_value.usar_pincode.side_effect = PortalPasscodeInvalido('no')
+        self.tv_google.inhabilitado = True
+        self.tv_google.save(update_fields=['inhabilitado'])
+        self.client.force_authenticate(self.user_google)
+        self.client.post(
+            reverse('televisor-pincode-usar', args=[self.tv_google.pk]),
+            {'passcode': '0000'},
+            format='json',
+        )
+
+        self.tv_google.refresh_from_db()
+        self.assertTrue(self.tv_google.inhabilitado)
+        self.assertFalse(self.tv_google.sync_jobs.exists())
 
 
 class IpEnSincronizacionesTests(BaseTenancyTests):

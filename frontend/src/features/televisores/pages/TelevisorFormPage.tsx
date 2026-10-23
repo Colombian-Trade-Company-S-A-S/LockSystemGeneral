@@ -46,6 +46,39 @@ function parseErrors(err: unknown): {
   return { fields: {}, general: (err as Error)?.message ?? 'Error inesperado.' }
 }
 
+// Reglas espejo de `televisores/validadores.py` en el backend, que es el guardia
+// real; aquí se filtra al teclear para que el usuario no llegue a escribir un
+// carácter que luego le rechacen.
+const SERIAL_MIN = 4
+const SERIAL_MAX = 50
+// Letras, números y guiones sueltos entre ellos (ABC123, SN-2024-0001).
+const SERIAL_RE = /^[A-Z0-9]+(-[A-Z0-9]+)*$/
+
+/** Deja solo letras, números y guiones (sin repetir ni al principio), en
+ *  mayúsculas. Un guion al final se permite mientras se escribe; al guardar se
+ *  valida el formato completo. */
+function sanitizarSerial(valor: string): string {
+  return valor
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-/, '')
+    .slice(0, SERIAL_MAX)
+}
+
+// Dirección MAC: seis pares hexadecimales con dos puntos (B4:04:29:7E:3A:AA).
+const MAC_RE = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/
+const MAC_LARGO = 17
+const MENSAJE_MAC =
+  'La dirección MAC debe tener el formato XX:XX:XX:XX:XX:XX (por ejemplo B4:04:29:7E:3A:AA).'
+
+/** Deja solo hexadecimales (máx. 12) y pone los dos puntos cada dos. Así una
+ *  MAC pegada con guiones o sin separadores también queda bien. */
+function formatearMac(valor: string): string {
+  const hex = valor.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 12)
+  return hex.match(/.{1,2}/g)?.join(':') ?? ''
+}
+
 function FieldError({ msg }: { msg?: string }) {
   if (!msg) return null
   return <p className="text-xs text-destructive">{msg}</p>
@@ -94,6 +127,29 @@ export function TelevisorFormPage() {
     e.preventDefault()
     setFieldErrors({})
     setGeneral(null)
+
+    // El backend valida lo mismo; esto solo evita el viaje.
+    const errores: Record<string, string> = {}
+    // El serial es opcional, pero si se escribe algo tiene que ser un serial
+    // de verdad.
+    const serial = form.serial_number.trim()
+    if (serial && serial.length < SERIAL_MIN) {
+      errores.serial_number = `El número de serie debe tener al menos ${SERIAL_MIN} caracteres.`
+    } else if (serial.length > SERIAL_MAX) {
+      // Solo pasa con un serial viejo cargado al editar: al teclear no se puede.
+      errores.serial_number = `El número de serie no puede superar ${SERIAL_MAX} caracteres.`
+    } else if (serial && !SERIAL_RE.test(serial.toUpperCase())) {
+      errores.serial_number =
+        'El número de serie solo puede tener letras, números y guiones (sin guion al principio, al final o dos seguidos).'
+    }
+    const mac = form.mac_address.trim().toUpperCase()
+    if (!mac) errores.mac_address = 'La dirección MAC es obligatoria.'
+    else if (!MAC_RE.test(mac)) errores.mac_address = MENSAJE_MAC
+    if (Object.keys(errores).length) {
+      setFieldErrors(errores)
+      return
+    }
+
     try {
       const saved = isEdit
         ? await actualizar.mutateAsync(form)
@@ -169,6 +225,38 @@ export function TelevisorFormPage() {
                 </Alert>
               )}
 
+              {/* El serial va primero: es como lo conocen soporte y los
+                  integradores. El placeholder antes era una MAC, lo que
+                  invitaba a escribir una MAC como serial. */}
+              <div className="grid gap-2">
+                <Label htmlFor="serial">Número de serie</Label>
+                <Input
+                  id="serial"
+                  className="font-mono"
+                  inputMode="text"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={SERIAL_MAX}
+                  value={form.serial_number}
+                  onChange={(e) =>
+                    set('serial_number', sanitizarSerial(e.target.value))
+                  }
+                  placeholder="SN4K55A1234"
+                  aria-invalid={!!fieldErrors.serial_number}
+                  aria-describedby="serial-ayuda"
+                  autoFocus
+                />
+                {fieldErrors.serial_number ? (
+                  <FieldError msg={fieldErrors.serial_number} />
+                ) : (
+                  <p id="serial-ayuda" className="text-xs text-muted-foreground">
+                    Letras, números y guiones, de {SERIAL_MIN} a {SERIAL_MAX}{' '}
+                    caracteres, sin espacios ni otros símbolos. Opcional.
+                  </p>
+                )}
+              </div>
+
               <div className="grid gap-2">
                 <Label htmlFor="mac">
                   Dirección MAC <span className="text-destructive">*</span>
@@ -176,26 +264,23 @@ export function TelevisorFormPage() {
                 <Input
                   id="mac"
                   className="font-mono"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={MAC_LARGO}
                   value={form.mac_address}
-                  onChange={(e) => set('mac_address', e.target.value)}
-                  placeholder="B4:04:29:7E:3A:ED"
+                  onChange={(e) => set('mac_address', formatearMac(e.target.value))}
+                  placeholder="B4:04:29:7E:3A:AA"
                   aria-invalid={!!fieldErrors.mac_address}
-                  autoFocus
+                  aria-describedby="mac-ayuda"
                 />
-                <FieldError msg={fieldErrors.mac_address} />
-              </div>
-
-              <div className="grid gap-2">
-                <Label htmlFor="serial">Número de serie</Label>
-                <Input
-                  id="serial"
-                  className="font-mono"
-                  value={form.serial_number}
-                  onChange={(e) => set('serial_number', e.target.value)}
-                  placeholder="B4:04:29:7E:3A:ED"
-                  aria-invalid={!!fieldErrors.serial_number}
-                />
-                <FieldError msg={fieldErrors.serial_number} />
+                {fieldErrors.mac_address ? (
+                  <FieldError msg={fieldErrors.mac_address} />
+                ) : (
+                  <p id="mac-ayuda" className="text-xs text-muted-foreground">
+                    Formato XX:XX:XX:XX:XX:XX. Los dos puntos se ponen solos.
+                  </p>
+                )}
               </div>
 
               <div className="grid gap-2">

@@ -209,7 +209,8 @@ def plantilla_televisores() -> HttpResponse:
     ws.title = 'Televisores'
     ws.append(['mac_address', 'serial_number', 'numero_credito'])
     _estilar_encabezado(ws)
-    ws.append(['B4:04:29:7E:3A:AA', 'B4:04:29:7E:3A:AA', '1234567890'])
+    # El serial de ejemplo era una MAC, que el formato del serial no admite.
+    ws.append(['B4:04:29:7E:3A:AA', 'SN4K55A1234', '1234567890'])
     for col, ancho in zip('ABC', (22, 22, 18)):
         ws.column_dimensions[col].width = ancho
     return _respuesta_xlsx(wb, 'plantilla_televisores.xlsx')
@@ -222,8 +223,8 @@ def plantilla_estados() -> HttpResponse:
     ws.title = 'Estados'
     ws.append(['mac_address', 'estado', 'serial_number'])
     _estilar_encabezado(ws)
-    ws.append(['B4:04:29:7E:3A:AA', 'inhabilitado', 'B4:04:29:7E:3A:AA'])
-    ws.append(['B4:04:29:7E:3A:BB', 'habilitado', 'B4:04:29:7E:3A:BB'])
+    ws.append(['B4:04:29:7E:3A:AA', 'inhabilitado', 'SN4K55A1234'])
+    ws.append(['B4:04:29:7E:3A:BB', 'habilitado', 'SN4K55A1235'])
     for col, ancho in zip('ABC', (22, 16, 22)):
         ws.column_dimensions[col].width = ancho
     return _respuesta_xlsx(wb, 'plantilla_estados.xlsx')

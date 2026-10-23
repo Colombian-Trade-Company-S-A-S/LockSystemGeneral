@@ -45,6 +45,16 @@ class Empresa(models.Model):
         super().save(*args, **kwargs)
 
 
+def separar_ips(texto: str) -> list[str]:
+    """Entradas de la lista blanca: una por línea o separadas por coma."""
+    return [
+        e.strip()
+        for linea in (texto or '').splitlines()
+        for e in linea.split(',')
+        if e.strip()
+    ]
+
+
 def _hash_clave(clave: str) -> str:
     """SHA-256 de la clave. Sirve porque la clave es un token aleatorio de alta
     entropía (no una contraseña elegida por humanos): no necesita hashing lento.
@@ -157,12 +167,7 @@ class ApiKey(models.Model):
         ignoran (nunca abren el acceso por error)."""
         import ipaddress
 
-        entradas = [
-            e.strip()
-            for linea in self.ips_permitidas.splitlines()
-            for e in linea.split(',')
-            if e.strip()
-        ]
+        entradas = separar_ips(self.ips_permitidas)
         if not entradas:
             return True
         if not ip:

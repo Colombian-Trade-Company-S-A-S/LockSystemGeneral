@@ -259,8 +259,16 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='pincodes/usar')
     def pincode_usar(self, request, pk=None):
         """Obtiene el Código Pin para un Código de Acceso, lo marca como usado en
-        el portal y lo registra en la bitácora (aparece en /pincodes)."""
+        el portal y lo registra en la bitácora (aparece en /pincodes).
+
+        Además deja el televisor Habilitado y lanza la sincronización con el
+        portal: el Código Pin desbloquea el equipo, así que la consola y el
+        portal tienen que reflejarlo (hallazgo QA EXUS de Claro: el equipo
+        quedaba desbloqueado y la consola lo seguía mostrando Inhabilitado).
+        Devuelve el id del job para hacer polling, igual que `estado`.
+        """
         from televisores.models import PinCodeUsado
+        from televisores.sync_runner import lanzar_sync_job
 
         tv = self.get_object()
         passcode = str(request.data.get('passcode', '')).strip()
@@ -305,10 +313,12 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
             )
             return error
 
-        # Bitácora propia y evento central en la misma transacción: no puede
-        # quedar un pin entregado que la auditoría no conozca, ni al revés.
-        # El pin NO se copia al evento (ya vive en PinCodeUsado; ver H-14):
-        # basta con apuntar al registro.
+        # Bitácora propia, cambio de estado y evento central en la misma
+        # transacción: no puede quedar un pin entregado que la auditoría no
+        # conozca, ni al revés. El pin NO se copia al evento (ya vive en
+        # PinCodeUsado; ver H-14): basta con apuntar al registro.
+        usuario = usuario_para_auditoria(request)
+        estaba_inhabilitado = tv.inhabilitado
         with transaction.atomic():
             registro = PinCodeUsado.objects.create(
                 empresa=tv.empresa,
@@ -316,19 +326,35 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
                 mac_address=tv.mac_address,
                 passcode=passcode,
                 pin_code=pin_code,
-                usuario=usuario_para_auditoria(request),
+                usuario=usuario,
                 ip=contexto.ip,
             )
+            tv.inhabilitado = False
+            tv.save(update_fields=['inhabilitado'])
             registrar(
                 'pin_entregado',
                 contexto,
                 objeto=tv,
-                detalle={'passcode': passcode, 'registro_pin': registro.pk},
+                detalle={
+                    'passcode': passcode,
+                    'registro_pin': registro.pk,
+                    'antes': {'inhabilitado': estaba_inhabilitado},
+                    'despues': {'inhabilitado': False},
+                },
             )
+
+        # Se sincroniza aunque la consola ya dijera Habilitado: si el portal
+        # quedó bloqueado (una sync anterior que falló), el televisor se
+        # volvería a bloquear después de desbloquearlo con el pin. Queda en
+        # Sincronizaciones como una habilitación más, con usuario e IP. Va fuera
+        # de la transacción: el hilo busca el job por id y tiene que existir ya.
+        job = lanzar_sync_job(tv, False, usuario=usuario, ip=contexto.ip)
         return Response({
             'passcode': passcode,
             'pin_code': pin_code,
             'creado': registro.creado,
+            'inhabilitado': tv.inhabilitado,
+            'job': job.pk,
         })
 
     @action(detail=True, methods=['post'])

@@ -15,9 +15,11 @@ lista de televisores cuyo estado cambió, para sincronizarlos con el portal.
 from __future__ import annotations
 
 from django.db import transaction
+from django.db.models.functions import Upper
 
 from .api.imports import leer_filas
 from .models import Televisor
+from .validadores import MacInvalida, SerialInvalido, normalizar_mac, normalizar_serial
 
 # Sinónimos aceptados en la columna 'estado'.
 _INHABILITADO = {
@@ -44,6 +46,16 @@ def _parse_estado(valor: str):
     if t in _HABILITADO:
         return False
     return None
+
+
+def _normalizar_mac_y_serial(mac: str, serial: str) -> tuple[str, str]:
+    """MAC y serial en su forma canónica, o MacInvalida/SerialInvalido.
+
+    Hace falta aquí y no solo en el formulario porque este camino también DA
+    DE ALTA televisores (una MAC que no existe se crea), y por bulk_create, que
+    no pasa por ninguna validación del modelo.
+    """
+    return normalizar_mac(mac), normalizar_serial(serial)
 
 
 def _parse_estado_valor(valor):
@@ -103,6 +115,11 @@ def procesar_enrolar_estado(nombre: str, data: bytes, empresa) -> dict:
         serial = celda(fila, mapa.get('serial'))
         if not mac:
             continue
+        try:
+            mac, serial = _normalizar_mac_y_serial(mac, serial)
+        except (MacInvalida, SerialInvalido) as e:
+            errores.append(f'Fila {n} ({mac[:20]}): {e}')
+            continue
         if estado is None:
             errores.append(f'Fila {n} ({mac}): estado inválido (usa "habilitado" o "inhabilitado").')
             continue
@@ -140,6 +157,11 @@ def procesar_registros(registros, empresa) -> dict:
         serial = str(reg.get('serial_number') or reg.get('serial') or '').strip()
         if not mac:
             errores.append(f'Registro {i}: falta "mac_address".')
+            continue
+        try:
+            mac, serial = _normalizar_mac_y_serial(mac, serial)
+        except (MacInvalida, SerialInvalido) as e:
+            errores.append(f'Registro {i} ({mac[:20]}): {e}')
             continue
         if estado is None:
             errores.append(
@@ -203,8 +225,6 @@ def procesar_registros_por_serial(registros, empresa) -> dict:
     # compara Upper(serial) contra los seriales pedidos (que ya vienen en
     # mayúsculas en `orden`). `__in` a secas sería sensible a mayúsculas en
     # Postgres y no encontraría 'SN-1' si el ERP manda 'sn-1'.
-    from django.db.models.functions import Upper
-
     por_serial = {
         tv.serial_number.upper(): tv
         for tv in Televisor.objects.annotate(_su=Upper('serial_number')).filter(
@@ -259,11 +279,12 @@ def _aplicar_estados(orden, deseado, errores, empresa) -> dict:
 
     # Seriales ya usados por otro equipo: rechazan la fila en vez de reventar el
     # bulk_create contra el índice único.
+    # Upper() por los seriales que se guardaron antes de normalizar a mayúsculas.
     seriales_tomados = {
         s.upper(): mac
-        for s, mac in Televisor.objects.filter(
-            serial_number__in={deseado[k]['serial'] for k in orden} - {''}
-        ).values_list('serial_number', 'mac_address')
+        for s, mac in Televisor.objects.annotate(_su=Upper('serial_number'))
+        .filter(_su__in={deseado[k]['serial'] for k in orden} - {''})
+        .values_list('serial_number', 'mac_address')
     }
 
     cambiados: list[Televisor] = []
@@ -308,7 +329,7 @@ def _aplicar_estados(orden, deseado, errores, empresa) -> dict:
     # hace Televisor.save() se aplica aquí a mano.
     for tv in (*nuevos, *actualizar):
         tv.mac_address = tv.mac_address.strip().upper()
-        tv.serial_number = (tv.serial_number or '').strip()
+        tv.serial_number = (tv.serial_number or '').strip().upper()
 
     # Dos escrituras por lotes en vez de un save() por fila: contra una base de
     # datos remota, el round-trip por fila era el cuello de botella.

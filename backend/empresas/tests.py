@@ -262,7 +262,13 @@ class UsuariosTests(BaseTenancyTests):
         self.client.force_authenticate(self.user_google)
         resp = self.client.post(
             reverse('users:usuarios'),
-            {'email': 'nuevo@google.com', 'password': CLAVE, 'empresa': str(self.acme.pk)},
+            {
+                'email': 'nuevo@google.com',
+                'password': CLAVE,
+                'first_name': 'Nuevo',
+                'last_name': 'Google',
+                'empresa': str(self.acme.pk),
+            },
             format='json',
         )
 

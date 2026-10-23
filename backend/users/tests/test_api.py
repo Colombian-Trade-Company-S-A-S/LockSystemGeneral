@@ -64,13 +64,35 @@ class AdminUserCreateApiTests(APITestCase):
         self.client.force_authenticate(user=self.admin)
         resp = self.client.post(
             self.url,
-            {'email': 'nuevo@correo.com', 'password': STRONG_PASSWORD, 'role': 'operador'},
+            {
+                'email': 'nuevo@correo.com',
+                'password': STRONG_PASSWORD,
+                'first_name': 'Nuevo',
+                'last_name': 'Usuario',
+                'role': 'operador',
+            },
             format='json',
         )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
         self.assertNotIn('password', resp.data)
         self.assertEqual(resp.data['email'], 'nuevo@correo.com')
         self.assertEqual(resp.data['role'], 'operador')
+
+    def test_alta_sin_nombres_se_rechaza(self):
+        self.client.force_authenticate(user=self.admin)
+        resp = self.client.post(
+            self.url,
+            {
+                'email': 'sinnombre@correo.com',
+                'password': STRONG_PASSWORD,
+                'first_name': '  ',
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('first_name', resp.data)
+        self.assertIn('last_name', resp.data)
+        self.assertFalse(User.objects.filter(email='sinnombre@correo.com').exists())
 
     def test_password_debil_rechazada(self):
         self.client.force_authenticate(user=self.admin)
@@ -90,6 +112,8 @@ class AdminUserCreateApiTests(APITestCase):
             {
                 'email': 'attacker@correo.com',
                 'password': STRONG_PASSWORD,
+                'first_name': 'Atacante',
+                'last_name': 'Prueba',
                 'is_staff': True,
                 'is_superuser': True,
             },
@@ -105,7 +129,12 @@ class AdminUserCreateApiTests(APITestCase):
         User.objects.create_user(email='dup@correo.com', password=STRONG_PASSWORD)
         resp = self.client.post(
             self.url,
-            {'email': 'DUP@correo.com', 'password': STRONG_PASSWORD},
+            {
+                'email': 'DUP@correo.com',
+                'password': STRONG_PASSWORD,
+                'first_name': 'Dup',
+                'last_name': 'Licado',
+            },
             format='json',
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
@@ -216,6 +245,19 @@ class MeUpdateApiTests(APITestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data['full_name'], 'Ada Lovelace')
+
+    def test_no_puede_dejar_nombres_o_apellidos_vacios(self):
+        # QA EXUS: el perfil dejaba guardar el nombre o el apellido en blanco.
+        for campo in ('first_name', 'last_name'):
+            for vacio in ('', '   '):
+                resp = self.client.patch(self.url, {campo: vacio}, format='json')
+                self.assertEqual(resp.status_code, 400, (campo, vacio))
+                self.assertIn(campo, resp.data)
+
+    def test_guardar_solo_el_acento_no_exige_el_nombre(self):
+        # El PATCH es parcial: el selector de color no reenvía el nombre.
+        resp = self.client.patch(self.url, {'accent': 'rosa'}, format='json')
+        self.assertEqual(resp.status_code, 200)
 
     def test_no_puede_auto_escalar_rol_ni_staff(self):
         self.client.patch(

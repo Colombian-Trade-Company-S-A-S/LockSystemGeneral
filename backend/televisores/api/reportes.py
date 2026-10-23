@@ -68,10 +68,19 @@ class Filtros:
 
 
 def televisores_filtrados(f: Filtros | None = None):
-    """Televisores acotados por serial y estado actual (no por fecha: el estado
-    es el vigente, no tiene una fecha de corte)."""
+    """Televisores acotados por fecha de registro, serial y estado actual.
+
+    El rango de fechas se aplica a la fecha de registro, que es la única que
+    tiene el televisor: el estado es el vigente, no tiene fecha de corte. Sin
+    este filtro los KPIs de televisores no se movían al cambiar el rango
+    (hallazgo QA EXUS de Claro).
+    """
     f = f or Filtros()
     qs = acotar(Televisor.objects.all(), f.user)
+    if f.desde:
+        qs = qs.filter(created_at__date__gte=f.desde)
+    if f.hasta:
+        qs = qs.filter(created_at__date__lte=f.hasta)
     if f.serial:
         qs = qs.filter(serial_number__icontains=f.serial)
     if f.estado == 'inhabilitado':
