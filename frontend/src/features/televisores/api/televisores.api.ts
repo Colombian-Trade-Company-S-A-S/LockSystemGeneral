@@ -20,6 +20,38 @@ import type {
 
 const pageQs = (page: number) => (page > 1 ? `?page=${page}` : '')
 
+// --- Rol Consulta: referencia del televisor (informe de Fibex, vulns 2 y 3) ---
+// El backend solo le muestra a Consulta un televisor cuyo serial o MAC escribió
+// completos, y para todo lo que cuelga del detalle exige ese dato en `?ref=`
+// (sin él, 404). Se recuerda por id en sessionStorage al encontrarlo, y `tv()`
+// lo agrega a cada URL del televisor. A admin/operador no les cambia nada: el
+// backend ignora el parámetro.
+const REF_KEY = 'ls.tv-ref'
+
+function leerRefs(): Record<string, string> {
+  try {
+    return JSON.parse(sessionStorage.getItem(REF_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+export function recordarRef(id: number | string, ref: string) {
+  const refs = leerRefs()
+  if (refs[String(id)] === ref) return
+  refs[String(id)] = ref
+  sessionStorage.setItem(REF_KEY, JSON.stringify(refs))
+}
+
+/** URL de un recurso del televisor `id`, con su `ref` si se conoce. */
+function tv(id: number | string, sub = '', query = '') {
+  const params = new URLSearchParams(query.replace(/^\?/, ''))
+  const ref = leerRefs()[String(id)]
+  if (ref) params.set('ref', ref)
+  const qs = params.toString()
+  return `/api/televisores/${id}/${sub}${qs ? `?${qs}` : ''}`
+}
+
 export const televisoresApi = {
   list: (search = '', page = 1) => {
     const params = new URLSearchParams()
@@ -32,7 +64,7 @@ export const televisoresApi = {
   },
 
   get: (id: number | string) =>
-    apiFetch<Televisor>(`/api/televisores/${id}/`),
+    apiFetch<Televisor>(tv(id)),
 
   create: (data: TelevisorInput) =>
     apiFetch<Televisor>('/api/televisores/', {
@@ -41,13 +73,13 @@ export const televisoresApi = {
     }),
 
   update: (id: number | string, data: Partial<TelevisorInput>) =>
-    apiFetch<Televisor>(`/api/televisores/${id}/`, {
+    apiFetch<Televisor>(tv(id), {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
 
   remove: (id: number | string) =>
-    apiFetch<void>(`/api/televisores/${id}/`, { method: 'DELETE' }),
+    apiFetch<void>(tv(id), { method: 'DELETE' }),
 
   import: (file: File) => {
     const form = new FormData()
@@ -61,18 +93,18 @@ export const televisoresApi = {
   // --- Estado + sincronización con el portal remoto (segundo plano) ---
   // Guarda el estado local y lanza el job de sincronización. Devuelve el job.
   setEstado: (id: number | string, inhabilitar: boolean) =>
-    apiFetch<SyncLaunch>(`/api/televisores/${id}/estado/`, {
+    apiFetch<SyncLaunch>(tv(id, 'estado/'), {
       method: 'POST',
       body: JSON.stringify({ inhabilitar }),
     }),
 
   // Progreso del job (polling).
   syncStatus: (id: number | string, jobId: number) =>
-    apiFetch<SyncStatus>(`/api/televisores/${id}/sync/${jobId}/`),
+    apiFetch<SyncStatus>(tv(id, `sync/${jobId}/`)),
 
   // Histórico de cambios de estado.
   historial: (id: number | string) =>
-    apiFetch<SyncJobRecord[]>(`/api/televisores/${id}/historial/`),
+    apiFetch<SyncJobRecord[]>(tv(id, 'historial/')),
 
   // --- Enrolar Estado (masivo) ---
   enrolarEstado: (file: File) => {
@@ -100,7 +132,7 @@ export const televisoresApi = {
 
   // --- Validación (dry-run) ---
   validar: (id: number | string) =>
-    apiFetch<ValidarResult>(`/api/televisores/${id}/validar/`),
+    apiFetch<ValidarResult>(tv(id, 'validar/')),
 
   validarMasivo: () =>
     apiFetch<{ job: number; total: number }>(
@@ -124,35 +156,35 @@ export const televisoresApi = {
 
   // --- Registros del televisor (sección "Registros" del detalle) ---
   registros: (id: number | string) =>
-    apiFetch<RegistrosResumen>(`/api/televisores/${id}/registros/`),
+    apiFetch<RegistrosResumen>(tv(id, 'registros/')),
 
   sincronizacionesDeTV: (id: number | string, page = 1) =>
     apiFetch<Paginated<SincronizacionRow>>(
-      `/api/televisores/${id}/sincronizaciones/${pageQs(page)}`,
+      tv(id, 'sincronizaciones/', pageQs(page)),
     ),
 
   pincodesUsadosDeTV: (id: number | string, page = 1) =>
     apiFetch<Paginated<PincodeRow>>(
-      `/api/televisores/${id}/pincodes-usados/${pageQs(page)}`,
+      tv(id, 'pincodes-usados/', pageQs(page)),
     ),
 
   // Exportan TODOS los registros del televisor, no la página visible.
   exportarSincronizacionesDeTV: (id: number | string) =>
     apiDownload(
-      `/api/televisores/${id}/exportar-sincronizaciones/`,
+      tv(id, 'exportar-sincronizaciones/'),
       'sincronizaciones.xlsx',
     ),
 
   exportarPincodesDeTV: (id: number | string) =>
-    apiDownload(`/api/televisores/${id}/exportar-pincodes/`, 'pincodes.xlsx'),
+    apiDownload(tv(id, 'exportar-pincodes/'), 'pincodes.xlsx'),
 
   // --- Códigos Pin ---
   pincodes: (id: number | string) =>
-    apiFetch<PinCodesResponse>(`/api/televisores/${id}/pincodes/`),
+    apiFetch<PinCodesResponse>(tv(id, 'pincodes/')),
 
   // Obtiene el Código Pin de un Código de Acceso, lo marca usado y lo registra.
   usarPincode: (id: number | string, passcode: string) =>
-    apiFetch<UsarPincodeResult>(`/api/televisores/${id}/pincodes/usar/`, {
+    apiFetch<UsarPincodeResult>(tv(id, 'pincodes/usar/'), {
       method: 'POST',
       body: JSON.stringify({ passcode }),
     }),

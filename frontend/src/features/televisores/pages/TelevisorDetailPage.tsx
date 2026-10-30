@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -19,7 +19,7 @@ import {
   Trash2,
   Tv,
 } from 'lucide-react'
-import { televisoresApi } from '@/features/televisores/api/televisores.api'
+import { recordarRef, televisoresApi } from '@/features/televisores/api/televisores.api'
 import { televisoresKeys } from '@/features/televisores/api/televisores.queries'
 import { usePermissions } from '@/features/auth/usePermissions'
 import { ApiError } from '@/lib/http/errors'
@@ -135,7 +135,13 @@ function RegistroRow({
 export function TelevisorDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { canOperate, isSuperAdmin } = usePermissions()
+  const { canOperate, isConsulta, isSuperAdmin } = usePermissions()
+  // Consulta llega desde la búsqueda con `?ref=<serial o MAC>`: se recuerda antes
+  // de pedir nada, porque el backend lo exige en cada llamada del televisor (así
+  // también funciona al recargar o abrir el enlace en otra pestaña).
+  const [searchParams] = useSearchParams()
+  const ref = searchParams.get('ref')
+  if (id && ref) recordarRef(id, ref)
   const [tv, setTv] = useState<Televisor | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -401,7 +407,7 @@ export function TelevisorDetailPage() {
           <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
             <Campo label="Dirección MAC" value={tv.mac_address} mono />
             <Campo label="Número de serie" value={tv.serial_number} />
-            <Campo label="N° Crédito" value={tv.numero_credito} mono />
+            {!isConsulta && <Campo label="N° Crédito" value={tv.numero_credito} mono />}
             <Campo label="Estado">
               <EstadoBadge inhabilitado={tv.inhabilitado} />
             </Campo>

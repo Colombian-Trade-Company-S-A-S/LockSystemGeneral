@@ -1,6 +1,8 @@
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
@@ -10,7 +12,8 @@ from auditoria.services import registrar
 from common.red import ip_cliente
 from empresas.scoping import EmpresaScopedViewSetMixin, acotar
 from televisores.models import Televisor
-from users.permissions import CanOperate, IsNotGlobalAdmin
+from televisores.validadores import MacInvalida, normalizar_mac
+from users.permissions import CanOperate, IsNotGlobalAdmin, NoEsConsulta, es_consulta
 from televisores.portal.proveedor import modo as modo_portal
 from televisores.portal.proveedor import proveedor
 from televisores.portal.scraper import (
@@ -85,12 +88,73 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
     # OPERATOR_ACTIONS, que CanOperate también le niega.
     ACCIONES_NO_ADMIN_GLOBAL = frozenset({'pincode_usar'})
 
+    # Acciones de solo lectura que devuelven el parque completo de la empresa.
+    # El rol Consulta no las usa: solo llega a equipos que ya conoce (ver
+    # `filter_queryset` y `get_object`). Informe de Fibex, vulnerabilidad 2.
+    ACCIONES_NO_CONSULTA = frozenset({
+        'exportar_sincronizaciones',
+        'exportar_pincodes',
+        'validar_masivo',
+        'validar_masivo_status',
+        'validar_masivo_cancelar',
+        'validar_masivo_exportar',
+        'enrolar_estado_status',
+    })
+
     def get_permissions(self):
         if self.action in self.OPERATOR_ACTIONS:
             return [permissions.IsAuthenticated(), CanOperate()]
         if self.action in self.ACCIONES_NO_ADMIN_GLOBAL:
             return [permissions.IsAuthenticated(), IsNotGlobalAdmin()]
+        if self.action in self.ACCIONES_NO_CONSULTA:
+            return [permissions.IsAuthenticated(), NoEsConsulta()]
         return [permissions.IsAuthenticated()]
+
+    # --- Rol Consulta: búsqueda exacta (informe de Fibex, vulnerabilidades 2 y 3) ---
+    #
+    # Admin y operador recorren el listado de su empresa. Consulta no: solo ve un
+    # televisor cuando escribe su serial o su MAC completos, y para abrir el
+    # detalle (y todo lo que cuelga de él: estado, pines, registros, sync) tiene
+    # que mandar ese mismo dato en `?ref=`. Así no puede enumerar el parque ni
+    # recorriendo páginas ni probando ids seguidos (`/api/televisores/22/`).
+    # Un ref que no coincide da 404, igual que un televisor de otra empresa.
+
+    @staticmethod
+    def _mac_o_vacio(texto: str) -> str:
+        try:
+            return normalizar_mac(texto)
+        except MacInvalida:
+            return ''
+
+    def _busqueda_exacta(self, queryset):
+        texto = (self.request.query_params.get('search') or '').strip()
+        if not texto:
+            return queryset.none()
+        filtro = Q(serial_number__iexact=texto)
+        mac = self._mac_o_vacio(texto)
+        if mac:
+            filtro |= Q(mac_address=mac)
+        return queryset.filter(filtro)
+
+    def filter_queryset(self, queryset):
+        if self.action == 'list' and es_consulta(self.request.user):
+            return self._busqueda_exacta(queryset).order_by('pk')
+        return super().filter_queryset(queryset)
+
+    def get_object(self):
+        tv = super().get_object()
+        if es_consulta(self.request.user) and not self._ref_coincide(tv):
+            raise NotFound()
+        return tv
+
+    def _ref_coincide(self, tv: Televisor) -> bool:
+        ref = (self.request.query_params.get('ref') or '').strip()
+        if not ref:
+            return False
+        if tv.serial_number and tv.serial_number.upper() == ref.upper():
+            return True
+        mac = self._mac_o_vacio(ref)
+        return bool(mac) and mac == tv.mac_address
 
     @action(
         detail=False,

@@ -16,7 +16,7 @@ import {
   SquarePen,
   Upload,
 } from 'lucide-react'
-import { televisoresApi } from '@/features/televisores/api/televisores.api'
+import { recordarRef, televisoresApi } from '@/features/televisores/api/televisores.api'
 import { useTelevisores } from '@/features/televisores/api/televisores.queries'
 import { usePermissions } from '@/features/auth/usePermissions'
 import type { BulkSyncStatus } from '@/features/televisores/types'
@@ -60,7 +60,7 @@ function EstadoBadge({ inhabilitado }: { inhabilitado: boolean }) {
 }
 
 export function TelevisoresPage() {
-  const { canOperate } = usePermissions()
+  const { canOperate, isConsulta } = usePermissions()
   const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -80,9 +80,26 @@ export function TelevisoresPage() {
     isFetching,
     isError,
     error: listError,
+    isPlaceholderData,
   } = useTelevisores(search, page)
   const items = data?.results ?? []
   const count = data?.count ?? 0
+  // Consulta no ve el N° de crédito (el backend ni lo manda).
+  const columnas = isConsulta ? 4 : 5
+
+  // Consulta solo abre el detalle de un televisor que encontró por serial o MAC
+  // completos: se recuerda ese dato para mandarlo como `ref` (ver televisores.api).
+  useEffect(() => {
+    // Mientras llega la nueva búsqueda se muestran las filas de la anterior
+    // (keepPreviousData): no se les asocia el texto nuevo.
+    if (!isConsulta || !search || isPlaceholderData) return
+    for (const tv of data?.results ?? []) recordarRef(tv.id, search)
+  }, [isConsulta, search, data, isPlaceholderData])
+
+  const detalle = (id: number) =>
+    isConsulta && search
+      ? `/televisores/${id}?ref=${encodeURIComponent(search)}`
+      : `/televisores/${id}`
 
   useEffect(() => {
     return () => {
@@ -199,7 +216,7 @@ export function TelevisoresPage() {
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar MAC, serial, crédito…"
+          placeholder={isConsulta ? 'Serial o MAC completos' : 'Buscar MAC, serial, crédito…'}
         />
         <Button type="submit" variant="outline">
           Buscar
@@ -225,7 +242,7 @@ export function TelevisoresPage() {
             <TableRow>
               <TableHead>Número de serial</TableHead>
               <TableHead>Dirección MAC</TableHead>
-              <TableHead>N° Crédito</TableHead>
+              {!isConsulta && <TableHead>N° Crédito</TableHead>}
               <TableHead>Estado</TableHead>
               <TableHead className="text-right">Acciones</TableHead>
             </TableRow>
@@ -234,7 +251,7 @@ export function TelevisoresPage() {
             {showSkeleton ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={i}>
-                  {Array.from({ length: 5 }).map((__, j) => (
+                  {Array.from({ length: columnas }).map((__, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-4 w-full max-w-36" />
                     </TableCell>
@@ -243,8 +260,17 @@ export function TelevisoresPage() {
               ))
             ) : items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
-                  {search ? (
+                <TableCell colSpan={columnas} className="h-24 text-center text-muted-foreground">
+                  {isConsulta ? (
+                    search ? (
+                      <>
+                        No hay ningún televisor con el serial o la MAC “{search}”. Revisa
+                        que esté completo.
+                      </>
+                    ) : (
+                      <>Escribe el serial o la MAC completos del televisor para consultarlo.</>
+                    )
+                  ) : search ? (
                     <>No se encontraron televisores para “{search}”.</>
                   ) : (
                     <>
@@ -262,12 +288,14 @@ export function TelevisoresPage() {
               items.map((tv) => (
                 <TableRow key={tv.id}>
                   <TableCell className="font-medium">
-                    <Link to={`/televisores/${tv.id}`} className="hover:underline">
+                    <Link to={detalle(tv.id)} className="hover:underline">
                       {tv.serial_number || '—'}
                     </Link>
                   </TableCell>
                   <TableCell>{tv.mac_address}</TableCell>
-                  <TableCell className="break-all">{tv.numero_credito || '—'}</TableCell>
+                  {!isConsulta && (
+                    <TableCell className="break-all">{tv.numero_credito || '—'}</TableCell>
+                  )}
                   <TableCell>
                     <EstadoBadge inhabilitado={tv.inhabilitado} />
                   </TableCell>
@@ -295,7 +323,7 @@ export function TelevisoresPage() {
                         <Button
                           variant="outline"
                           size="sm"
-                          render={<Link to={`/televisores/${tv.id}`} />}
+                          render={<Link to={detalle(tv.id)} />}
                         >
                           <Eye />
                           Ver

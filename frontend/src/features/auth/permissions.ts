@@ -32,6 +32,15 @@ export function canOperate(user: User | null): boolean {
 }
 
 /**
+ * Rol Consulta: no recorre el listado de televisores, solo encuentra uno por
+ * serial o MAC completos (informe de Fibex). Espejo de `es_consulta` en
+ * `users/permissions.py`.
+ */
+export function isConsulta(user: User | null): boolean {
+  return !isSuperAdmin(user) && user?.role === 'consulta'
+}
+
+/**
  * Diagnóstico de la API de WhaleTV: herramienta de soporte, no del producto.
  * La lista real vive en `settings.DIAGNOSTICO_API_EMAILS` del backend, que es
  * quien autoriza de verdad; aquí solo se decide si se muestra la pestaña.

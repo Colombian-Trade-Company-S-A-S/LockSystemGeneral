@@ -5,7 +5,7 @@ from django.urls import path
 from rest_framework.decorators import api_view
 
 from . import reportes_export as rx
-from .reportes import DashboardResumenView, Filtros
+from .reportes import DashboardResumenView, Filtros, periodo_de
 
 
 @api_view(['GET'])
@@ -26,7 +26,7 @@ def export_efectividad(request):
 @api_view(['GET'])
 def export_serie_tiempo(request):
     return rx.exportar_serie_tiempo(
-        request.query_params.get('periodo', 'mes'),
+        periodo_de(request.query_params),
         Filtros.from_request(request.query_params, request.user),
     )
 

@@ -57,3 +57,28 @@ class IsNotGlobalAdmin(BasePermission):
     def has_permission(self, request, view) -> bool:
         user = request.user
         return bool(user and user.is_authenticated and not user.is_superadmin)
+
+
+def es_consulta(user) -> bool:
+    """Usuario de empresa con rol Consulta (no el superadmin ni una API key).
+
+    Consulta no recorre el parque de televisores: solo llega a un equipo del
+    que ya conoce el serial o la MAC (informe de seguridad de Fibex,
+    vulnerabilidades 2 y 3). Ver `TelevisorViewSet`.
+    """
+    return bool(
+        user
+        and user.is_authenticated
+        and not user.is_superuser
+        and getattr(user, 'role', None) == 'consulta'
+    )
+
+
+class NoEsConsulta(BasePermission):
+    """Niega al rol Consulta las acciones que devuelven el parque completo
+    (exportaciones globales, validación masiva y sus resultados)."""
+
+    message = 'Se requiere rol de Operador o Administrador.'
+
+    def has_permission(self, request, view) -> bool:
+        return not es_consulta(request.user)

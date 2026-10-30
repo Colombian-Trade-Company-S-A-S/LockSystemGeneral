@@ -201,6 +201,22 @@ class DashboardTests(BaseTenancyTests):
             ['Estado', 'Televisores', '% del total'],
         )
 
+    def test_periodo_fuera_de_la_lista_responde_400(self):
+        # Fibex, vulnerabilidad 9: un valor inválido caía callado en 'mes'.
+        for url in (reverse('dashboard-resumen'), '/api/dashboard/export/tendencia/'):
+            for malo in ("1' OR '1'='1", 'año', 'MES'):
+                resp = self.client.get(url, {'periodo': malo})
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, (url, malo))
+                self.assertIn('periodo', resp.data)
+
+    def test_periodo_valido_y_por_defecto(self):
+        for periodo in ('dia', 'semana', 'mes', 'anio'):
+            resp = self.client.get(reverse('dashboard-resumen'), {'periodo': periodo})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, periodo)
+            self.assertEqual(resp.data['serie_tiempo']['periodo'], periodo)
+        resp = self.client.get(reverse('dashboard-resumen'))
+        self.assertEqual(resp.data['serie_tiempo']['periodo'], 'mes')
+
     def test_el_excel_financiado_solo_trae_la_empresa_del_usuario(self):
         _, libro = self._libro('/api/dashboard/export/estatus-financiado/')
         macs = [fila[0].value for fila in libro['Detalle'].iter_rows(min_row=2)]

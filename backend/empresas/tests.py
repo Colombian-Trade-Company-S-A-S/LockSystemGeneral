@@ -14,7 +14,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from empresas.models import ApiKey, Empresa
-from televisores.models import PinCodeUsado, Televisor
+from televisores.models import PinCodeUsado, SyncJob, Televisor
 
 User = get_user_model()
 CLAVE = 'ClaveSegura123'
@@ -87,6 +87,128 @@ class ListadoYDetalleTests(BaseTenancyTests):
         resp = self.client.get(reverse('televisor-list'))
 
         self.assertEqual(resp.data['count'], 2)
+
+
+class ConsultaBusquedaExactaTests(BaseTenancyTests):
+    """Rol Consulta (informe de Fibex, vulnerabilidades 2 y 3).
+
+    Consulta no recorre el parque: solo ve un televisor cuyo serial o MAC
+    escribe completos, y para abrir su detalle manda ese dato en `?ref=`.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.tv_google_2 = Televisor.objects.create(
+            empresa=self.google, mac_address='CC:CC:CC:CC:CC:CC',
+            serial_number='SN-GOOGLE-2', numero_credito='CR-999',
+        )
+        self.consulta = User.objects.create_user(
+            email='carla@google.com', password=CLAVE, role='consulta', empresa=self.google,
+        )
+        self.client.force_authenticate(self.consulta)
+
+    def _listar(self, **params):
+        resp = self.client.get(reverse('televisor-list'), params)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        return resp.data['results']
+
+    def test_sin_busqueda_no_lista_nada(self):
+        self.assertEqual(self._listar(), [])
+
+    def test_busqueda_parcial_no_devuelve_nada(self):
+        self.assertEqual(self._listar(search='SN-GOO'), [])
+        self.assertEqual(self._listar(search='CC:CC'), [])
+
+    def test_serial_exacto_devuelve_solo_ese_televisor(self):
+        resultado = self._listar(search='sn-google-2')
+        self.assertEqual([tv['id'] for tv in resultado], [self.tv_google_2.pk])
+
+    def test_mac_exacta_en_cualquier_formato(self):
+        for mac in ('CC:CC:CC:CC:CC:CC', 'cc-cc-cc-cc-cc-cc', 'CCCCCCCCCCCC'):
+            resultado = self._listar(search=mac)
+            self.assertEqual([tv['id'] for tv in resultado], [self.tv_google_2.pk], mac)
+
+    def test_no_encuentra_televisores_de_otra_empresa(self):
+        self.assertEqual(self._listar(search='SN-ACME'), [])
+
+    def test_no_ve_el_numero_de_credito(self):
+        tv = self._listar(search='SN-GOOGLE-2')[0]
+        self.assertNotIn('numero_credito', tv)
+
+    def test_detalle_sin_ref_da_404(self):
+        # Probar ids seguidos (/api/televisores/22/) no sirve para enumerar.
+        resp = self.client.get(reverse('televisor-detail', args=[self.tv_google_2.pk]))
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_detalle_con_ref_de_otro_televisor_da_404(self):
+        resp = self.client.get(
+            reverse('televisor-detail', args=[self.tv_google_2.pk]), {'ref': 'SN-GOOGLE'},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_detalle_con_ref_correcto_funciona(self):
+        url = reverse('televisor-detail', args=[self.tv_google_2.pk])
+        for ref in ('SN-GOOGLE-2', 'cc:cc:cc:cc:cc:cc'):
+            resp = self.client.get(url, {'ref': ref})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, ref)
+            self.assertNotIn('numero_credito', resp.data)
+
+    def test_televisor_de_otra_empresa_da_404_aun_con_ref(self):
+        resp = self.client.get(
+            reverse('televisor-detail', args=[self.tv_acme.pk]), {'ref': 'SN-ACME'},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_sync_de_televisor_ajeno_da_404(self):
+        # Vulnerabilidad 3: GET /api/televisores/{id}/sync/{job}/.
+        job_acme = SyncJob.objects.create(
+            empresa=self.acme, televisor=self.tv_acme, inhabilitar=True,
+        )
+        resp = self.client.get(
+            f'/api/televisores/{self.tv_acme.pk}/sync/{job_acme.pk}/', {'ref': 'SN-ACME'},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_sync_sin_ref_da_404_y_con_ref_funciona(self):
+        job = SyncJob.objects.create(
+            empresa=self.google, televisor=self.tv_google_2, inhabilitar=True,
+        )
+        url = f'/api/televisores/{self.tv_google_2.pk}/sync/{job.pk}/'
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
+        resp = self.client.get(url, {'ref': 'SN-GOOGLE-2'})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data['job'], job.pk)
+
+    def test_no_se_lee_un_job_ajeno_a_traves_de_un_televisor_propio(self):
+        job_acme = SyncJob.objects.create(
+            empresa=self.acme, televisor=self.tv_acme, inhabilitar=True,
+        )
+        resp = self.client.get(
+            f'/api/televisores/{self.tv_google_2.pk}/sync/{job_acme.pk}/',
+            {'ref': 'SN-GOOGLE-2'},
+        )
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_no_exporta_ni_valida_el_parque_completo(self):
+        for metodo, url in (
+            ('get', '/api/televisores/exportar-sincronizaciones/'),
+            ('get', '/api/televisores/exportar-pincodes/'),
+            ('post', '/api/televisores/validar-masivo/'),
+        ):
+            resp = getattr(self.client, metodo)(url)
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN, url)
+
+    def test_admin_y_operador_siguen_viendo_el_listado_completo(self):
+        operador = User.objects.create_user(
+            email='oscar@google.com', password=CLAVE, role='operador', empresa=self.google,
+        )
+        for user in (self.user_google, operador):
+            self.client.force_authenticate(user)
+            resultado = self._listar()
+            self.assertEqual(len(resultado), 2, user.role)
+            self.assertIn('numero_credito', resultado[0])
+            resp = self.client.get(reverse('televisor-detail', args=[self.tv_google_2.pk]))
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, user.role)
 
 
 class CreacionTests(BaseTenancyTests):

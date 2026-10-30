@@ -13,6 +13,7 @@ from televisores.validadores import (
     normalizar_mac,
     normalizar_serial,
 )
+from users.permissions import es_consulta
 
 
 # La MAC y el serial son únicos en todo el sistema, no dentro de la empresa. El
@@ -45,6 +46,15 @@ class TelevisorSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             'eui64': {'required': False},
         }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # El rol Consulta no ve el número de crédito (informe de Fibex,
+        # vulnerabilidad 2: fuga de datos de crédito de los clientes).
+        request = self.context.get('request')
+        if request is not None and es_consulta(request.user):
+            data.pop('numero_credito', None)
+        return data
 
     def validate_mac_address(self, value: str) -> str:
         try:

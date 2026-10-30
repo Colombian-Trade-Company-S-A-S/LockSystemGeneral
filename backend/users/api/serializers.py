@@ -12,6 +12,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.core.validators import RegexValidator
 from rest_framework import serializers
 
 from empresas.api.serializers import EmpresaBreveSerializer
@@ -21,6 +22,14 @@ from users.services import user_create, user_update
 from users.session import sesion_activa
 
 User = get_user_model()
+
+# Letra o número (Unicode, sin `_`) al inicio; luego letras, números, espacios,
+# apóstrofos, puntos y guiones. Cubre "María José", "O'Brien", "Peña-Ruiz".
+NOMBRE_VALIDO = r"^[^\W_](?:[^\W_]|[ '’.\-])*$"
+
+# Claves del catálogo de acentos del front (`frontend/src/features/settings/accent.ts`).
+# Si se agrega un color allá, hay que agregarlo aquí.
+ACENTOS = ('neutro', 'rosa', 'azul', 'violeta', 'esmeralda', 'naranja', 'cian')
 
 
 def campo_nombre(**kwargs) -> serializers.CharField:
@@ -34,10 +43,20 @@ def campo_nombre(**kwargs) -> serializers.CharField:
 
     `CharField` recorta los espacios antes de validar, así que "   " también se
     rechaza en lugar de colarse como un nombre válido.
+
+    Además solo admite letras, números, espacios y `' ’ . -`, y debe empezar
+    por letra o número (informe de seguridad de Fibex, vulnerabilidad 4: se
+    guardaba `<script>` literal). Se rechaza en vez de limpiar en silencio, y
+    exigir el primer carácter alfanumérico evita que un nombre como `=HYPERLINK(...)`
+    se convierta en fórmula al salir en los Excel de auditoría.
     """
     return serializers.CharField(
         max_length=150,
         allow_blank=False,
+        validators=[RegexValidator(
+            NOMBRE_VALIDO,
+            message="Solo se permiten letras, números, espacios y los signos ' . -",
+        )],
         error_messages={
             'blank': 'Este campo es obligatorio.',
             'required': 'Este campo es obligatorio.',
@@ -54,6 +73,12 @@ class MeUpdateSerializer(serializers.ModelSerializer):
     # con contenido.
     first_name = campo_nombre(required=False)
     last_name = campo_nombre(required=False)
+    # Lista cerrada (Fibex, vulnerabilidad 8): antes aceptaba cualquier texto.
+    accent = serializers.ChoiceField(
+        choices=ACENTOS,
+        required=False,
+        error_messages={'invalid_choice': 'Color de acento no válido.'},
+    )
 
     class Meta:
         model = User

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -23,6 +24,21 @@ from televisores.models import BulkSyncItem, BulkSyncJob, PinCodeUsado, SyncJob,
 User = get_user_model()
 
 ESTADOS_FILTRO = ('habilitado', 'inhabilitado')
+PERIODOS = ('dia', 'semana', 'mes', 'anio')
+
+
+def periodo_de(params) -> str:
+    """Período de la serie de tiempo pedido en `?periodo=` (por defecto 'mes').
+
+    Un valor fuera de la lista responde 400 en vez de caer callado en 'mes'
+    (informe de seguridad de Fibex, vulnerabilidad 9).
+    """
+    periodo = params.get('periodo', 'mes')
+    if periodo not in PERIODOS:
+        raise ValidationError(
+            {'periodo': f'Valor no válido. Usa uno de: {", ".join(PERIODOS)}.'}
+        )
+    return periodo
 
 
 def _parse_fecha(valor: str):
@@ -272,9 +288,7 @@ class DashboardResumenView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        periodo = request.query_params.get('periodo', 'mes')
-        if periodo not in ('dia', 'semana', 'mes', 'anio'):
-            periodo = 'mes'
+        periodo = periodo_de(request.query_params)
 
         f = Filtros.from_request(request.query_params, request.user)
         tv_qs = televisores_filtrados(f)

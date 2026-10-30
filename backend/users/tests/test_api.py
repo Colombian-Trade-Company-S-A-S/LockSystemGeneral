@@ -259,6 +259,35 @@ class MeUpdateApiTests(APITestCase):
         resp = self.client.patch(self.url, {'accent': 'rosa'}, format='json')
         self.assertEqual(resp.status_code, 200)
 
+    def test_rechaza_html_en_nombre_y_apellido(self):
+        # Fibex, vulnerabilidad 4: se guardaba `<script>` literal.
+        for campo in ('first_name', 'last_name'):
+            for malo in (
+                '<script>alert(1)</script>',
+                '<img src=x onerror=fetch(1)>',
+                'Ada"',
+                '=HYPERLINK("http://x")',
+            ):
+                resp = self.client.patch(self.url, {campo: malo}, format='json')
+                self.assertEqual(resp.status_code, 400, (campo, malo))
+                self.assertIn(campo, resp.data)
+        self.user.refresh_from_db()
+        self.assertNotIn('<', self.user.first_name + self.user.last_name)
+
+    def test_acepta_nombres_reales_con_tildes_y_signos(self):
+        for nombre in ('María José', "O'Brien", 'Peña-Ruiz', 'Jr.', 'Ana 2'):
+            resp = self.client.patch(self.url, {'first_name': nombre}, format='json')
+            self.assertEqual(resp.status_code, 200, nombre)
+
+    def test_acento_solo_del_catalogo(self):
+        # Fibex, vulnerabilidad 8: aceptaba cualquier texto de hasta 20 caracteres.
+        for malo in ('hack', 'expression(alert(1))', ''):
+            resp = self.client.patch(self.url, {'accent': malo}, format='json')
+            self.assertEqual(resp.status_code, 400, malo)
+        resp = self.client.patch(self.url, {'accent': 'esmeralda'}, format='json')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data['accent'], 'esmeralda')
+
     def test_no_puede_auto_escalar_rol_ni_staff(self):
         self.client.patch(
             self.url, {'role': 'admin', 'is_staff': True}, format='json'
