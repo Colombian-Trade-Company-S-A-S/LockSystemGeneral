@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import update_last_login
 from rest_framework import filters, generics, permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import (
     TokenObtainPairSerializer,
+    TokenObtainSerializer,
     TokenRefreshSerializer,
 )
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from auditoria.contexto import Contexto
+from common.limites import PorAlcance
 from empresas.models import Empresa
 from empresas.scoping import acotar, es_acceso_global
 from users.authentication import (
@@ -22,6 +26,7 @@ from users.authentication import (
     empresa_inactiva,
     token_esta_revocado,
 )
+from users import otp
 from users.permissions import IsAdminRole
 from users.session import (
     abrir_sesion,
@@ -88,31 +93,126 @@ class VersionedTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
-        data = super().validate(attrs)
+        # Solo la autenticación de simplejwt (la clase base), sin emitir tokens
+        # ni marcar last_login: con segundo factor el acceso aún no está
+        # completo. `emitir_sesion` hace ambas cosas cuando sí lo está.
+        TokenObtainSerializer.validate(self, attrs)
+
         # Empresa desactivada -> su gente no entra, aunque la cuenta siga activa.
         if empresa_inactiva(self.user):
             raise InvalidToken('La empresa de tu cuenta está desactivada.')
 
         # Sesión única: una cuenta en un solo navegador y un navegador con una
         # sola cuenta. Se comprueba con las credenciales ya validadas, para no
-        # contarle a un desconocido quién tiene sesión abierta.
+        # contarle a un desconocido quién tiene sesión abierta. Va antes del
+        # código para no mandar uno que no le serviría.
         peticion = self.context['request']
         dispositivo = dispositivo_de(peticion)
         verificar_puede_iniciar_sesion(self.user, dispositivo)
-        abrir_sesion(self.user, dispositivo, describir_dispositivo(peticion))
 
+        # Segundo factor: sin tokens todavía; el código va al correo.
+        if otp.requiere_otp(self.user):
+            desafio = otp.iniciar(
+                self.user, dispositivo, describir_dispositivo(peticion),
+                Contexto.de(peticion),
+            )
+            return otp.respuesta(desafio)
+
+        return emitir_sesion(self.user, peticion, dispositivo)
+
+
+def emitir_sesion(user, request, dispositivo: str) -> dict:
+    """Acceso completo: abre la sesión única, marca last_login y da los tokens.
+
+    Es el final de los dos caminos de entrada: el login sin segundo factor y la
+    validación del código (OtpVerificarView).
+    """
+    abrir_sesion(user, dispositivo, describir_dispositivo(request))
+    refresh = VersionedTokenObtainPairSerializer.get_token(user)
+    if jwt_settings.UPDATE_LAST_LOGIN:
+        update_last_login(None, user)
+    return {
+        'refresh': str(refresh),
+        'access': str(refresh.access_token),
         # El cliente guarda este identificador y lo reenvía en cada petición;
         # es lo que ata la sesión a este navegador.
-        data['device_id'] = dispositivo
-        return data
+        'device_id': dispositivo,
+    }
 
 
 class LoginView(TokenObtainPairView):
-    """Obtiene el par de tokens (access/refresh) con email + password."""
+    """Primer paso del login: correo + contraseña.
+
+    Devuelve los tokens o, si la cuenta requiere segundo factor,
+    `{otp_requerido: true, desafio, ...}` y el código sale por correo.
+    """
 
     serializer_class = VersionedTokenObtainPairSerializer
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [PorAlcance]
     throttle_scope = 'login'
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return super().post(request, *args, **kwargs)
+        except otp.OTPError as e:
+            return Response(e.cuerpo(), status=e.status)
+
+
+def _datos(request) -> dict:
+    return request.data if isinstance(request.data, dict) else {}
+
+
+class _PasoDeLogin(APIView):
+    """Base de los pasos del segundo factor: abiertos, como el login.
+
+    Sin autenticación: un Bearer viejo en la cabecera no debe convertir esto
+    en un 401. Y con la misma cabecera WWW-Authenticate que el login de
+    simplejwt, para que sus rechazos (empresa desactivada) sigan siendo 401
+    y no un 403.
+    """
+
+    authentication_classes: list = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [PorAlcance]
+    throttle_scope = 'otp'
+
+    def get_authenticate_header(self, request):
+        return 'Bearer realm="api"'
+
+
+class OtpVerificarView(_PasoDeLogin):
+    """Segundo paso del login: valida el código del correo y entrega los tokens."""
+
+    def post(self, request):
+        datos = _datos(request)
+        dispositivo = dispositivo_de(request)
+        try:
+            user = otp.verificar(
+                datos.get('desafio'), str(datos.get('codigo') or ''),
+                dispositivo, Contexto.de(request),
+            )
+        except otp.OTPError as e:
+            return Response(e.cuerpo(), status=e.status)
+
+        # Entre la contraseña y el código pudo cambiar algo: se revisa otra vez.
+        if empresa_inactiva(user):
+            raise InvalidToken('La empresa de tu cuenta está desactivada.')
+        verificar_puede_iniciar_sesion(user, dispositivo)
+        return Response(emitir_sesion(user, request, dispositivo))
+
+
+class OtpReenviarView(_PasoDeLogin):
+    """Manda un código nuevo para el mismo inicio de sesión."""
+
+    def post(self, request):
+        try:
+            desafio = otp.reenviar(
+                _datos(request).get('desafio'), dispositivo_de(request),
+                describir_dispositivo(request), Contexto.de(request),
+            )
+        except otp.OTPError as e:
+            return Response(e.cuerpo(), status=e.status)
+        return Response(otp.respuesta(desafio))
 
 
 class RevocationAwareTokenRefreshSerializer(TokenRefreshSerializer):
@@ -157,8 +257,8 @@ class RefreshView(TokenRefreshView):
     """Renueva el access token a partir de un refresh válido (y no revocado)."""
 
     serializer_class = RevocationAwareTokenRefreshSerializer
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = 'login'
+    throttle_classes = [PorAlcance]
+    throttle_scope = 'refresh'
 
 
 class LogoutView(APIView):
@@ -188,7 +288,7 @@ class ChangePasswordView(APIView):
     """
 
     permission_classes = [permissions.IsAuthenticated]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [PorAlcance]
     throttle_scope = 'login'
 
     def post(self, request):

@@ -17,8 +17,8 @@ from django.utils import timezone
 from rest_framework import HTTP_HEADER_ENCODING
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework.throttling import SimpleRateThrottle
 
+from common.limites import anotar_api_key_invalida, revisar_ip_bloqueada
 from common.red import ip_cliente
 
 from .models import ApiKey
@@ -68,6 +68,16 @@ class ApiKeyAuthentication(BaseAuthentication):
         if not header or header[0].lower() != self.keyword.lower().encode():
             return None  # no es una petición con API-key; deja pasar a otras auths
 
+        # Una IP que ya falló demasiadas veces no llega ni a consultar la base:
+        # así no se pueden probar claves a ciegas (ver common/limites.py).
+        revisar_ip_bloqueada(request)
+        try:
+            return self._autenticar(request, header)
+        except AuthenticationFailed:
+            anotar_api_key_invalida(request)
+            raise
+
+    def _autenticar(self, request, header):
         if len(header) == 1:
             raise AuthenticationFailed('Falta la clave después de "Api-Key".')
         if len(header) > 2:
@@ -111,18 +121,3 @@ class ApiKeyAuthentication(BaseAuthentication):
         ahora = timezone.now()
         if api_key.ultimo_uso is None or (ahora - api_key.ultimo_uso).total_seconds() > 60:
             ApiKey.objects.filter(pk=api_key.pk).update(ultimo_uso=ahora)
-
-
-class ApiKeyRateThrottle(SimpleRateThrottle):
-    """Límite de tasa por API-key (no por IP ni por usuario).
-
-    Sin esto, todas las peticiones por API-key compartirían el mismo cubo (el
-    usuario sintético no tiene pk), y un integrador ruidoso frenaría a los demás.
-    """
-
-    scope = 'integracion'
-
-    def get_cache_key(self, request, view):
-        if not isinstance(getattr(request, 'auth', None), ApiKey):
-            return None  # no aplica a peticiones que no son por API-key
-        return self.cache_format % {'scope': self.scope, 'ident': request.auth.pk}

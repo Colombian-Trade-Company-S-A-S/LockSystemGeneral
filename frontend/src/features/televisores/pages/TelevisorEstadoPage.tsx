@@ -180,7 +180,7 @@ export function TelevisorEstadoPage() {
       } catch {
         // error transitorio: seguimos intentando
       }
-    }, 1000)
+    }, 2000) // cada 2 s: tiene su propio límite en el backend (common/limites.py)
   }
 
   async function guardar(e: React.FormEvent) {

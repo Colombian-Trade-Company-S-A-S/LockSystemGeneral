@@ -13,6 +13,7 @@ from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 import os
+import sys
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -85,6 +86,9 @@ MIDDLEWARE = [
     # Debe ir inmediatamente después de SecurityMiddleware.
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
+    # Rechaza con 413 una petición más grande que PETICION_MAX_MB sin leerla.
+    # Va después de CORS para que el navegador pueda leer el mensaje.
+    'common.limites.LimiteTamanoPeticion',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -246,19 +250,17 @@ REST_FRAMEWORK = {
         'rest_framework.filters.SearchFilter',
         'rest_framework.filters.OrderingFilter',
     ),
-    # Rate limiting para mitigar abuso y fuerza bruta.
+    # Límites de peticiones (ver common/limites.py y LIMITES_PETICIONES abajo).
+    # Por usuario cuentan una ráfaga por minuto y un total por hora; las API
+    # keys de integración tienen los suyos (ver IntegracionTelevisorViewSet).
     'DEFAULT_THROTTLE_CLASSES': (
-        'rest_framework.throttling.AnonRateThrottle',
-        'rest_framework.throttling.UserRateThrottle',
-        'rest_framework.throttling.ScopedRateThrottle',
+        'common.limites.AnonimoPorHora',
+        'common.limites.UsuarioPorMinuto',
+        'common.limites.UsuarioPorHora',
+        'common.limites.PorAlcance',
     ),
-    'DEFAULT_THROTTLE_RATES': {
-        'anon': '60/hour',
-        'user': '1000/hour',
-        'login': '5/min',           # obtención de token
-        'register': '10/hour',      # alta de cuentas
-        'integracion': '2000/hour',  # API-key de integración (por clave)
-    },
+    # 429 con el mensaje en español y los segundos de espera.
+    'EXCEPTION_HANDLER': 'common.limites.manejar_excepcion',
     # En producción se sirve solo JSON; el navegador de la API queda para dev.
     'DEFAULT_RENDERER_CLASSES': (
         ('rest_framework.renderers.JSONRenderer',)
@@ -322,6 +324,65 @@ def _minutos_de_inactividad() -> int:
 
 
 SESSION_IDLE_TIMEOUT_MINUTES = _minutos_de_inactividad()
+
+# ---------------------------------------------------------------------------
+# Microsoft Graph — correo saliente (common/correo.py)
+# ---------------------------------------------------------------------------
+# App de Entra con permiso de aplicación Mail.Send, restringida por Exchange a
+# UN solo buzón (MS_GRAPH_BUZON): sin esa restricción, la app podría enviar en
+# nombre de cualquier persona del tenant. Sin SMTP ni contraseñas de buzón:
+# client_credentials contra Entra y POST /users/{buzon}/sendMail.
+MS_GRAPH = {
+    'TENANT_ID': os.getenv('MS_GRAPH_TENANT_ID', '').strip(),
+    'CLIENT_ID': os.getenv('MS_GRAPH_CLIENT_ID', '').strip(),
+    'CLIENT_SECRET': os.getenv('MS_GRAPH_CLIENT_SECRET', '').strip(),
+    'BUZON': os.getenv('MS_GRAPH_BUZON', '').strip(),
+    'TIMEOUT': int(os.getenv('MS_GRAPH_TIMEOUT', '15')),
+}
+
+# ---------------------------------------------------------------------------
+# Segundo factor: código de un solo uso por correo (users/otp.py)
+# ---------------------------------------------------------------------------
+# Con la contraseña correcta NO se entregan tokens a quien lo requiera: se le
+# manda un código al correo y los tokens salen al validarlo. Lo impone el
+# backend; el frontend solo muestra el paso.
+OTP_ACTIVO = os.getenv('OTP_ACTIVO', 'False') == 'True'
+# A quién se le pide: superadmin, admin, operador, consulta, o "todos".
+# Decisión de negocio: a todos, en cada inicio de sesión. Es también el valor
+# por defecto, para que olvidar la variable no deje a nadie sin segundo factor.
+OTP_ROLES = frozenset(
+    r.strip().lower()
+    for r in os.getenv('OTP_ROLES', 'todos').split(',')
+    if r.strip()
+)
+OTP_DIGITOS = 6
+OTP_MINUTOS = int(os.getenv('OTP_MINUTOS', '5'))           # vigencia del código
+OTP_INTENTOS = int(os.getenv('OTP_INTENTOS', '5'))         # por código enviado
+OTP_REENVIOS = int(os.getenv('OTP_REENVIOS', '3'))         # por inicio de sesión
+OTP_REENVIO_SEGUNDOS = int(os.getenv('OTP_REENVIO_SEGUNDOS', '60'))
+
+# Los tests NUNCA toman el segundo factor ni las credenciales de correo del
+# .env: con las reales, cada test que inicia sesión mandaría un correo de
+# verdad a direcciones inventadas (pasó el 2026-11-27). Los tests del OTP lo
+# encienden con override_settings y simulan Graph.
+EJECUTANDO_TESTS = len(sys.argv) > 1 and sys.argv[1] == 'test'
+if EJECUTANDO_TESTS:
+    OTP_ACTIVO = False
+    MS_GRAPH = {**MS_GRAPH, 'TENANT_ID': '', 'CLIENT_ID': '', 'CLIENT_SECRET': ''}
+
+# Encendido sin credenciales, nadie que lo requiera podría entrar: mejor que
+# el arranque falle con el motivo que descubrirlo en el primer login.
+if OTP_ACTIVO:
+    _faltan_graph = [
+        f'MS_GRAPH_{clave}'
+        for clave in ('TENANT_ID', 'CLIENT_ID', 'CLIENT_SECRET', 'BUZON')
+        if not MS_GRAPH[clave]
+    ]
+    if _faltan_graph:
+        raise ImproperlyConfigured(
+            'OTP_ACTIVO=True necesita el correo de Microsoft Graph. Faltan: '
+            + ', '.join(_faltan_graph)
+        )
 
 # ---------------------------------------------------------------------------
 # WhaleTV Device Lock API (Zeasn SaaS) — firma HMAC-SHA1
@@ -403,6 +464,71 @@ DIAGNOSTICO_API_EMAILS = {
 # Súbelos solo si el plan de RAM aguanta ~500 MB por navegador extra.
 SYNC_MAX_MANUAL = int(os.getenv('SYNC_MAX_MANUAL', '1'))
 SYNC_MAX_MASIVO = int(os.getenv('SYNC_MAX_MASIVO', '2'))
+
+# ---------------------------------------------------------------------------
+# Protección contra abuso (las dos APIs: panel e integración de los ERP)
+# ---------------------------------------------------------------------------
+# Límites de peticiones: "<cantidad>/<periodo>" con periodo sec, min, hour o day.
+# Se cuentan en ventanas fijas: al pasar el periodo, el contador vuelve a cero
+# y el 429 dice cuántos segundos faltan (cabecera Retry-After).
+LIMITES_PETICIONES = {
+    # Sin sesión, por IP (el login y el refresh tienen los suyos).
+    'anon': os.getenv('LIMITE_ANONIMO', '60/hour'),
+    # Login y cambio de contraseña, por IP: frena la fuerza bruta. Una oficina
+    # entera sale por la misma IP, por eso no es más bajo.
+    'login': os.getenv('LIMITE_LOGIN', '10/min'),
+    'refresh': os.getenv('LIMITE_REFRESH', '30/min'),
+    # Validar y reenviar el código de verificación, por IP. Cada código tiene
+    # además su propio tope de intentos (OTP_INTENTOS).
+    'otp': os.getenv('LIMITE_OTP', '10/min'),
+    'register': os.getenv('LIMITE_REGISTRO', '10/hour'),
+    # Usuario del panel: ráfaga por minuto y total por hora.
+    'usuario_minuto': os.getenv('LIMITE_USUARIO_MINUTO', '120/min'),
+    'usuario_hora': os.getenv('LIMITE_USUARIO_HORA', '3000/hour'),
+    # API key de integración (ERP), por clave.
+    'integracion_minuto': os.getenv('LIMITE_INTEGRACION_MINUTO', '120/min'),
+    'integracion': os.getenv('LIMITE_INTEGRACION_HORA', '2000/hour'),
+    # Consultar el avance de un lote o una sincronización. Va APARTE de los
+    # anteriores: las pantallas lo consultan cada 2 s y no deben gastar el cupo
+    # del usuario mientras esperan.
+    'avance': os.getenv('LIMITE_AVANCE', '120/min'),
+    # Cargas masivas (enrolar televisores, enrolar estado, validación masiva).
+    'carga_masiva': os.getenv('LIMITE_CARGA_MASIVA', '30/hour'),
+}
+
+# Bloqueo automático: un usuario o una API key que siguen insistiendo después
+# de recibir el 429 (lo que hace un script, no una persona) quedan bloqueados.
+# El usuario queda inactivo y con sus tokens revocados; la API key, revocada.
+# Solo un administrador los vuelve a activar. El superadmin no se bloquea solo
+# (quedaría el sistema sin administrador general); se registra el evento.
+ABUSO_RECHAZOS_PARA_BLOQUEAR = int(os.getenv('ABUSO_RECHAZOS_PARA_BLOQUEAR', '30'))
+ABUSO_VENTANA_MINUTOS = int(os.getenv('ABUSO_VENTANA_MINUTOS', '10'))
+
+# Intentos con una API key inválida desde una misma IP: pasado el tope, esa IP
+# recibe 429 hasta que termine la ventana (frena el probar claves a ciegas).
+API_KEY_FALLOS_POR_IP = int(os.getenv('API_KEY_FALLOS_POR_IP', '20'))
+API_KEY_FALLOS_VENTANA_MINUTOS = int(os.getenv('API_KEY_FALLOS_VENTANA_MINUTOS', '15'))
+
+# Tamaño de lo que se recibe. Un archivo o una lista más grandes se rechazan
+# ANTES de leerlos, para que nadie tumbe el servidor llenándole la memoria.
+CARGA_MAX_FILAS = int(os.getenv('CARGA_MAX_FILAS', '5000'))
+CARGA_MAX_MB = int(os.getenv('CARGA_MAX_MB', '5'))
+PETICION_MAX_MB = int(os.getenv('PETICION_MAX_MB', '10'))
+DATA_UPLOAD_MAX_MEMORY_SIZE = PETICION_MAX_MB * 1024 * 1024
+
+# Caché: `limites` guarda los contadores de peticiones en la base de datos para
+# que los compartan todos los workers de gunicorn y sobrevivan a un reinicio
+# (en memoria, cada worker contaba por su lado). La tabla la crea
+# `createcachetable` en entrypoint.sh.
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'limites': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'limites_peticiones',
+        'TIMEOUT': 2 * 3600,
+        'OPTIONS': {'MAX_ENTRIES': 100_000},
+    },
+}
 
 # En producción, exige que los secretos de integración estén definidos: evita
 # desplegar con credenciales vacías (fallo silencioso) o dejarlas en el código.

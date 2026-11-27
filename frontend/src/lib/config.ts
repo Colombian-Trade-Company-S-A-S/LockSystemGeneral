@@ -31,6 +31,9 @@ export const config = {
   /** Rutas de la API de autenticación (centralizadas para no repetir strings). */
   endpoints: {
     login: '/api/auth/token/',
+    // Segundo factor: validar el código del correo y pedir otro.
+    otpVerificar: '/api/auth/otp/',
+    otpReenviar: '/api/auth/otp/reenviar/',
     refresh: '/api/auth/token/refresh/',
     logout: '/api/auth/logout/',
     changePassword: '/api/auth/password/',

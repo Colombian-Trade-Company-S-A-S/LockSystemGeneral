@@ -49,4 +49,35 @@ export interface AuthTokens {
   device_id?: string
 }
 
+/**
+ * Segundo factor: la contraseña fue correcta pero falta el código que el
+ * backend mandó al correo. No trae tokens; esos salen al validar el código.
+ */
+export interface DesafioOtp {
+  otp_requerido: true
+  /** Identificador del inicio de sesión pendiente (se reenvía con el código). */
+  desafio: string
+  /** Correo enmascarado al que llegó el código ("ju***@supli.tech"). */
+  destino: string
+  digitos: number
+  /** Segundos hasta que el código vence. */
+  expira_en: number
+  /** Segundos hasta que se puede pedir otro. */
+  reenvio_en: number
+  reenvios_restantes: number
+}
+
+/** Lo que responde el login: tokens, o el paso del código. */
+export type LoginResponse = AuthTokens | DesafioOtp
+
+/** Cuerpo de error de los pasos del código (users/otp.py). */
+export interface OtpErrorData {
+  detail: string
+  codigo: string
+  /** True = el código ya no sirve y hay que volver a escribir la contraseña. */
+  reiniciar: boolean
+  intentos_restantes?: number
+  espera_segundos?: number
+}
+
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated'

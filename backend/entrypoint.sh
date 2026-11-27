@@ -9,6 +9,9 @@ set -euo pipefail
 echo "==> Aplicando migraciones"
 python manage.py migrate --noinput
 
+echo "==> Tabla de los contadores de peticiones (CACHES['limites'])"
+python manage.py createcachetable
+
 echo "==> Recolectando estáticos"
 python manage.py collectstatic --noinput
 

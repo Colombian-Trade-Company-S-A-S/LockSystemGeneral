@@ -9,6 +9,8 @@ from .views import (
     LoginView,
     LogoutView,
     MeView,
+    OtpReenviarView,
+    OtpVerificarView,
     RefreshView,
 )
 
@@ -20,6 +22,9 @@ urlpatterns = [
     # vector: cualquiera podía crear una cuenta con acceso de lectura a
     # dispositivos y PINs). Las cuentas las crea un Administrador en /usuarios.
     path('auth/token/', LoginView.as_view(), name='token_obtain_pair'),
+    # Segundo factor: el código que llega al correo (users/otp.py).
+    path('auth/otp/', OtpVerificarView.as_view(), name='otp_verificar'),
+    path('auth/otp/reenviar/', OtpReenviarView.as_view(), name='otp_reenviar'),
     path('auth/token/refresh/', RefreshView.as_view(), name='token_refresh'),
     path('auth/token/verify/', TokenVerifyView.as_view(), name='token_verify'),
     path('auth/logout/', LogoutView.as_view(), name='logout'),

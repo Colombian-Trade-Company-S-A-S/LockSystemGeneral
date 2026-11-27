@@ -61,8 +61,9 @@ añade solo el dominio que Render publica en `RENDER_EXTERNAL_HOSTNAME`.
 > rápida y no consume ancho de banda facturable. Requiere que el servicio esté
 > en la misma región que la base de datos.
 
-**Arranque.** [`entrypoint.sh`](backend/entrypoint.sh) ejecuta `migrate` y
-`collectstatic` antes de levantar Gunicorn. Se hace en runtime y no en el build
+**Arranque.** [`entrypoint.sh`](backend/entrypoint.sh) ejecuta `migrate`,
+`createcachetable` (la tabla de los contadores de peticiones) y `collectstatic`
+antes de levantar Gunicorn. Se hace en runtime y no en el build
 porque `settings.py` aborta con `DEBUG=False` si faltan los secretos de WhaleTV,
 y durante el build de la imagen esas variables todavía no existen.
 

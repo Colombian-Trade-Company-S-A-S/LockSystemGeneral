@@ -28,13 +28,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const loggedIn = await authApi.login(email, password)
+  const entrar = useCallback((loggedIn: User) => {
     setUser(loggedIn)
     setStatus('authenticated')
     // Al entrar, aplica el acento que el usuario dejó guardado en su cuenta.
     applyAccentKey(loggedIn.accent)
   }, [])
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const resultado = await authApi.login(email, password)
+      if (resultado.estado === 'otp') return resultado.desafio
+      entrar(resultado.user)
+      return null
+    },
+    [entrar],
+  )
+
+  const verificarOtp = useCallback(
+    async (desafio: string, codigo: string) => {
+      entrar(await authApi.verificarOtp(desafio, codigo))
+    },
+    [entrar],
+  )
+
+  const reenviarOtp = useCallback((desafio: string) => authApi.reenviarOtp(desafio), [])
 
   const logout = useCallback(() => {
     authApi.logout()
@@ -65,8 +83,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, status, login, logout, refreshUser }),
-    [user, status, login, logout, refreshUser],
+    () => ({ user, status, login, verificarOtp, reenviarOtp, logout, refreshUser }),
+    [user, status, login, verificarOtp, reenviarOtp, logout, refreshUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

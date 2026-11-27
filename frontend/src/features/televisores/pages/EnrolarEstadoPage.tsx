@@ -151,7 +151,7 @@ export function EnrolarEstadoPage() {
       } catch {
         // transitorio: seguimos intentando
       }
-    }, 1000)
+    }, 2000) // cada 2 s: tiene su propio límite en el backend (common/limites.py)
   }
 
   async function onSubmit(e: React.FormEvent) {

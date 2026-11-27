@@ -3,12 +3,20 @@
 // Fast Refresh de exportar hooks/valores aparte de los componentes.
 
 import { createContext, useContext } from 'react'
-import type { AuthStatus, User } from '@/features/auth/types'
+import type { AuthStatus, DesafioOtp, User } from '@/features/auth/types'
 
 export interface AuthContextValue {
   user: User | null
   status: AuthStatus
-  login: (email: string, password: string) => Promise<void>
+  /**
+   * Primer paso del login. Devuelve `null` si la sesión quedó abierta, o el
+   * desafío si la cuenta requiere el código que llega al correo.
+   */
+  login: (email: string, password: string) => Promise<DesafioOtp | null>
+  /** Segundo paso: valida el código y abre la sesión. */
+  verificarOtp: (desafio: string, codigo: string) => Promise<void>
+  /** Pide otro código; devuelve el desafío con los plazos actualizados. */
+  reenviarOtp: (desafio: string) => Promise<DesafioOtp>
   logout: () => void
   /** Vuelve a leer el perfil desde la API (p. ej. tras editarlo). */
   refreshUser: () => Promise<void>

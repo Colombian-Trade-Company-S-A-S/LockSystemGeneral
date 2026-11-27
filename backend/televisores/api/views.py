@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from auditoria.contexto import Contexto
 from auditoria.models import Evento
 from auditoria.services import registrar
+from common.limites import AvancePorMinuto, CargaMasivaPorHora
 from common.red import ip_cliente
 from empresas.scoping import EmpresaScopedViewSetMixin, acotar
 from televisores.models import Televisor
@@ -25,7 +26,7 @@ from televisores.portal.client import (
     PortalError,
 )
 
-from .imports import importar_televisores
+from .imports import CargaDemasiadoGrande, importar_televisores, revisar_carga
 
 
 def usuario_para_auditoria(request):
@@ -100,6 +101,43 @@ class TelevisorViewSet(EmpresaScopedViewSetMixin, viewsets.ModelViewSet):
         'validar_masivo_exportar',
         'enrolar_estado_status',
     })
+
+    # Consultas de avance (polling): tienen su propio límite y no gastan el cupo
+    # general, porque las pantallas las repiten cada 2 s mientras esperan.
+    ACCIONES_AVANCE = frozenset({
+        'sync_status',
+        'validar_masivo_status',
+        'enrolar_estado_status',
+    })
+
+    # Cargas masivas: además del límite general, uno propio por hora, y un tope
+    # de tamaño y de filas (ver `initial`). Una sola petición puede traer miles
+    # de registros, así que el límite por petición no basta.
+    ACCIONES_CARGA_MASIVA = frozenset({'importar', 'enrolar_estado', 'validar_masivo'})
+
+    def get_throttles(self):
+        if self.action in self.ACCIONES_AVANCE:
+            return [AvancePorMinuto()]
+        throttles = super().get_throttles()
+        if self.action in self.ACCIONES_CARGA_MASIVA:
+            throttles.append(CargaMasivaPorHora())
+        return throttles
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if self.action in self.ACCIONES_CARGA_MASIVA:
+            datos = request.data
+            revisar_carga(
+                archivo=request.FILES.get('archivo'),
+                registros=datos.get('registros') if hasattr(datos, 'get') else None,
+            )
+
+    def handle_exception(self, exc):
+        if isinstance(exc, CargaDemasiadoGrande):
+            return Response(
+                {'detail': str(exc)}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+            )
+        return super().handle_exception(exc)
 
     def get_permissions(self):
         if self.action in self.OPERATOR_ACTIONS:

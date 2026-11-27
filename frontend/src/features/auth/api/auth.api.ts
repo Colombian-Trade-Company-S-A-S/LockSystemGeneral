@@ -5,22 +5,59 @@ import { config } from '@/lib/config'
 import { apiFetch, refreshSession } from '@/lib/http/client'
 import { setDeviceId } from '@/lib/http/device'
 import { tokenStore } from '@/lib/http/tokens'
-import type { AuthTokens, User } from '@/features/auth/types'
+import type {
+  AuthTokens,
+  DesafioOtp,
+  LoginResponse,
+  User,
+} from '@/features/auth/types'
+
+/** Resultado del primer paso: ya hay sesión, o falta el código del correo. */
+export type LoginResult =
+  | { estado: 'listo'; user: User }
+  | { estado: 'otp'; desafio: DesafioOtp }
+
+/** Guarda los tokens de un acceso completo y devuelve el perfil. */
+async function abrirSesion(tokens: AuthTokens): Promise<User> {
+  tokenStore.setAccess(tokens.access)
+  tokenStore.setRefresh(tokens.refresh)
+  // El backend confirma con qué dispositivo quedó atada la sesión.
+  setDeviceId(tokens.device_id)
+  return authApi.me()
+}
 
 export const authApi = {
-  /** Inicia sesión con email + contraseña y devuelve el perfil del usuario. */
-  async login(email: string, password: string): Promise<User> {
-    const tokens = await apiFetch<AuthTokens>(config.endpoints.login, {
+  /**
+   * Primer paso: email + contraseña. Si la cuenta requiere segundo factor, el
+   * backend no entrega tokens: manda un código al correo y devuelve el desafío.
+   */
+  async login(email: string, password: string): Promise<LoginResult> {
+    const respuesta = await apiFetch<LoginResponse>(config.endpoints.login, {
       method: 'POST',
       auth: false,
       body: JSON.stringify({ email, password }),
     })
-    tokenStore.setAccess(tokens.access)
-    tokenStore.setRefresh(tokens.refresh)
-    // El backend confirma con qué dispositivo quedó atada la sesión.
-    setDeviceId(tokens.device_id)
-    return authApi.me()
+    if ('otp_requerido' in respuesta) return { estado: 'otp', desafio: respuesta }
+    return { estado: 'listo', user: await abrirSesion(respuesta) }
   },
+
+  /** Segundo paso: valida el código del correo y abre la sesión. */
+  async verificarOtp(desafio: string, codigo: string): Promise<User> {
+    const tokens = await apiFetch<AuthTokens>(config.endpoints.otpVerificar, {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ desafio, codigo }),
+    })
+    return abrirSesion(tokens)
+  },
+
+  /** Pide otro código para el mismo inicio de sesión (el anterior deja de valer). */
+  reenviarOtp: (desafio: string): Promise<DesafioOtp> =>
+    apiFetch<DesafioOtp>(config.endpoints.otpReenviar, {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ desafio }),
+    }),
 
   /** Perfil del usuario autenticado. */
   me: (): Promise<User> => apiFetch<User>(config.endpoints.me),

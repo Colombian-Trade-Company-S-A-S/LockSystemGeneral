@@ -12,7 +12,8 @@ sintético de la API-key lleva su `empresa` (ver empresas/authentication.py).
 """
 from __future__ import annotations
 
-from empresas.authentication import ApiKeyAuthentication, ApiKeyRateThrottle
+from common.limites import ApiKeyPorHora, ApiKeyPorMinuto
+from empresas.authentication import ApiKeyAuthentication
 
 from .views import TelevisorViewSet
 
@@ -20,7 +21,9 @@ from .views import TelevisorViewSet
 class IntegracionTelevisorViewSet(TelevisorViewSet):
     # Solo API-key: esta superficie no acepta el JWT del panel.
     authentication_classes = [ApiKeyAuthentication]
-    throttle_classes = [ApiKeyRateThrottle]
+    # Por clave: ráfaga por minuto y total por hora. Seguir insistiendo después
+    # del 429 revoca la clave (ver common/limites.py).
+    throttle_classes = [ApiKeyPorMinuto, ApiKeyPorHora]
 
     # Se busca por serial. `lookup_url_kwarg='pk'` mantiene el nombre del
     # parámetro que ya usan todas las @action heredadas (que reciben `pk`), así

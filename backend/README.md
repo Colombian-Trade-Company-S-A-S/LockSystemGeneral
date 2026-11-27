@@ -50,8 +50,9 @@ pip install -r requirements.txt
 # 3. Crear el archivo .env (ver "Variables de entorno" más abajo).
 #    Está gitignoreado, así que en un equipo nuevo hay que crearlo a mano.
 
-# 4. Aplicar migraciones
+# 4. Aplicar migraciones y crear la tabla de los contadores de peticiones
 python manage.py migrate
+python manage.py createcachetable
 
 # 5. Crear superusuario (para el admin y obtener tokens)
 python manage.py createsuperuser
@@ -100,6 +101,19 @@ WHALETV_LOCK_API_SECRET_KEY=
 # --- WhaleTV Portal (automatización Selenium) — SECRETOS ---
 WHALETV_PORTAL_EMAIL=
 WHALETV_PORTAL_PASSWORD=
+
+# --- Correo saliente por Microsoft Graph (common/correo.py) ---
+# App de Entra con Mail.Send restringida por Exchange al buzón de abajo.
+# Comprobar con: python manage.py probar_correo tu@correo.com
+MS_GRAPH_TENANT_ID=
+MS_GRAPH_CLIENT_ID=
+MS_GRAPH_CLIENT_SECRET=  # SECRETO, vence: anotar la fecha
+MS_GRAPH_BUZON=info.lockingsystem@supli.tech
+
+# --- Segundo factor: código por correo al iniciar sesión (users/otp.py) ---
+# Con OTP_ACTIVO=True el arranque falla si falta alguna MS_GRAPH_*.
+OTP_ACTIVO=False
+OTP_ROLES=todos   # o una lista: superadmin,admin,operador,consulta
 ```
 
 Genera un `SECRET_KEY` seguro con:
@@ -127,6 +141,8 @@ sigue la clave de desarrollo. Ver [SECURITY.md](SECURITY.md).
 | Método | Ruta                                   | Descripción                          |
 |--------|----------------------------------------|--------------------------------------|
 | POST   | `/api/auth/token/`                     | Iniciar sesión (email + contraseña)  |
+| POST   | `/api/auth/otp/`                       | Validar el código del correo         |
+| POST   | `/api/auth/otp/reenviar/`              | Pedir otro código                    |
 | POST   | `/api/auth/logout/`                    | Cerrar la propia sesión              |
 | POST   | `/api/usuarios/{id}/cerrar-sesion/`    | Cerrar la sesión de otro (admin)     |
 
@@ -135,6 +151,15 @@ cabecera **`X-Device-Id`** con el identificador del navegador. Es lo que sostien
 la sesión única (una cuenta = un navegador): el login devuelve el `device_id`
 asignado y el cliente lo reenvía en cada llamada. Un token usado desde otro
 navegador se rechaza. Ver `users/session.py` y `SECURITY.md`.
+
+**Segundo factor.** Con `OTP_ACTIVO=True`, a los roles de `OTP_ROLES` (por
+defecto `todos`) el login
+no les devuelve tokens sino `{"otp_requerido": true, "desafio": "<id>", ...}` y
+les manda un código de 6 dígitos al correo. Los tokens salen al enviar
+`{"desafio", "codigo"}` a `/api/auth/otp/` desde el mismo navegador (misma
+`X-Device-Id`). El código vence en 5 minutos, admite 5 intentos y se puede
+reenviar 3 veces con 60 s de espera. Si el correo no sale, responde 503 y no
+deja entrar. Ver `users/otp.py`.
 
 ### Autenticación
 

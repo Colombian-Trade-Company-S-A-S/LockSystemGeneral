@@ -221,3 +221,40 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def get_short_name(self) -> str:
         return self.first_name or self.email
+
+
+class DesafioOTP(models.Model):
+    """Inicio de sesión a medias: contraseña correcta, falta el código del correo.
+
+    Existe desde que se manda el código hasta que se valida, vence o se agotan
+    los intentos; entonces se borra. Una cuenta tiene como mucho uno vivo: un
+    nuevo inicio de sesión reemplaza el anterior.
+
+    El código NO se guarda: solo su HMAC (users/otp.py). El `id` es lo que el
+    navegador presenta junto al código; es un UUID aleatorio, así que no se
+    puede adivinar el desafío de otra persona.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User,
+        verbose_name=_('usuario'),
+        on_delete=models.CASCADE,
+        related_name='desafios_otp',
+    )
+    codigo_hash = models.CharField(_('hash del código'), max_length=64)
+    # Navegador que escribió la contraseña: el código solo vale desde ahí (un
+    # código interceptado no sirve en otro equipo).
+    dispositivo = models.CharField(_('dispositivo'), max_length=64)
+    creado = models.DateTimeField(_('creado'), auto_now_add=True)
+    expira = models.DateTimeField(_('vence'))
+    enviado = models.DateTimeField(_('último envío'))
+    intentos = models.PositiveSmallIntegerField(_('intentos fallidos'), default=0)
+    reenvios = models.PositiveSmallIntegerField(_('reenvíos'), default=0)
+
+    class Meta:
+        verbose_name = _('código de verificación pendiente')
+        verbose_name_plural = _('códigos de verificación pendientes')
+
+    def __str__(self) -> str:
+        return f'Código pendiente de {self.user}'

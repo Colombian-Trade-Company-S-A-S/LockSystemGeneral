@@ -34,6 +34,13 @@ ACCIONES: dict[str, tuple[str, str]] = {
         Categoria.AUTENTICACION, 'Sesión cerrada por un administrador',
     ),
     'password_cambiada': (Categoria.AUTENTICACION, 'Cambio de contraseña'),
+    # Segundo factor (users/otp.py). Un envío fallido o un código incorrecto
+    # son la misma acción con resultado `fallo`, como el resto del catálogo.
+    'otp_enviado': (Categoria.AUTENTICACION, 'Código de verificación enviado'),
+    'otp_verificacion': (Categoria.AUTENTICACION, 'Validación del código de verificación'),
+    'bloqueo_por_abuso': (
+        Categoria.AUTENTICACION, 'Bloqueo automático por exceso de peticiones',
+    ),
 
     # --- Gobierno de permisos: quién puede hacer qué -------------------------
     'usuario_creado': (Categoria.USUARIOS, 'Usuario creado'),

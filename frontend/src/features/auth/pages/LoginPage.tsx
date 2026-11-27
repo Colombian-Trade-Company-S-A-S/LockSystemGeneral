@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   CircleAlert,
+  KeyRound,
   Loader2,
   Lock,
   Mail,
+  MailCheck,
   ShieldCheck,
   Timer,
 } from 'lucide-react'
 import { useAuth } from '@/features/auth/context/auth-context'
+import type { DesafioOtp, OtpErrorData } from '@/features/auth/types'
 import { config } from '@/lib/config'
 import { ApiError } from '@/lib/http/errors'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -79,8 +83,15 @@ const FEATURES = [
   'Control de pines y sincronizaciones',
 ]
 
+/** Cuerpo de error de los pasos del código, si la respuesta lo trae. */
+function datosOtp(err: unknown): OtpErrorData | null {
+  if (!(err instanceof ApiError)) return null
+  const data = err.data as Partial<OtpErrorData> | undefined
+  return data && typeof data.codigo === 'string' ? (data as OtpErrorData) : null
+}
+
 export function LoginPage() {
-  const { status, login } = useAuth()
+  const { status, login, verificarOtp, reenviarOtp } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -89,6 +100,21 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
+
+  // Segundo factor: con la contraseña correcta, el backend puede pedir el
+  // código que mandó al correo. Mientras haya desafío, se muestra ese paso.
+  const [desafio, setDesafio] = useState<DesafioOtp | null>(null)
+  const [codigo, setCodigo] = useState('')
+  const [reenvioEn, setReenvioEn] = useState(0)
+  const [reenviando, setReenviando] = useState(false)
+
+  // Cuenta atrás para poder pedir otro código (la espera la impone el backend;
+  // esto solo evita que el botón invite a algo que va a rechazar).
+  useEffect(() => {
+    if (reenvioEn <= 0) return
+    const t = window.setTimeout(() => setReenvioEn((s) => s - 1), 1000)
+    return () => window.clearTimeout(t)
+  }, [reenvioEn])
 
   // Si llegamos aquí porque se cerró la sesión sola, explicamos por qué en vez
   // de dejar al usuario preguntándose qué pasó. La marca se consume al leerla.
@@ -108,25 +134,110 @@ export function LoginPage() {
 
   const from = (location.state as LocationState | null)?.from?.pathname ?? '/'
 
+  /** Vuelve al paso de la contraseña (el desafío ya no sirve). */
+  function volverAlInicio(mensaje: string | null = null) {
+    setDesafio(null)
+    setCodigo('')
+    setPassword('')
+    setReenvioEn(0)
+    setError(mensaje)
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    setAviso(null)
     setSubmitting(true)
     try {
-      await login(email, password)
+      const pendiente = await login(email, password)
+      if (pendiente) {
+        setDesafio(pendiente)
+        setCodigo('')
+        setReenvioEn(pendiente.reenvio_en)
+        return
+      }
       navigate(from, { replace: true })
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError('Credenciales inválidas. Revisa tu correo y contraseña.')
-      } else if (err instanceof ApiError && err.status === 409) {
-        // Sesión única: el backend explica si la cuenta ya está abierta en otro
-        // dispositivo o si este navegador lo ocupa otra cuenta.
+      } else if (err instanceof ApiError && [409, 429, 503].includes(err.status)) {
+        // 409: sesión única (cuenta abierta en otro dispositivo, o navegador
+        // ocupado por otra cuenta). 429: demasiados intentos. 503: el código
+        // no se pudo enviar al correo. El backend explica cada caso.
         setError(err.message)
       } else {
         setError('No fue posible iniciar sesión. Intenta de nuevo.')
       }
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  async function verificar(valor: string) {
+    if (!desafio || submitting) return
+    setError(null)
+    setAviso(null)
+    setSubmitting(true)
+    try {
+      await verificarOtp(desafio.desafio, valor)
+      navigate(from, { replace: true })
+    } catch (err) {
+      const otp = datosOtp(err)
+      if (otp?.reiniciar) {
+        volverAlInicio(otp.detail)
+      } else if (otp) {
+        setError(otp.detail)
+        setCodigo('')
+      } else if (err instanceof ApiError && [401, 409].includes(err.status)) {
+        // Entre la contraseña y el código cambió algo (empresa desactivada,
+        // sesión abierta en otro lado): hay que empezar de nuevo.
+        volverAlInicio(err.message)
+      } else if (err instanceof ApiError && err.status === 429) {
+        setError(err.message)
+      } else {
+        setError('No fue posible validar el código. Intenta de nuevo.')
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function onSubmitCodigo(e: React.FormEvent) {
+    e.preventDefault()
+    void verificar(codigo)
+  }
+
+  function onCambioCodigo(valor: string) {
+    const limpio = valor.replace(/\D/g, '').slice(0, desafio?.digitos ?? 6)
+    setCodigo(limpio)
+    // Completo (tecleado o pegado desde el correo): se valida solo.
+    if (desafio && limpio.length === desafio.digitos) void verificar(limpio)
+  }
+
+  async function reenviar() {
+    if (!desafio || reenviando) return
+    setError(null)
+    setReenviando(true)
+    try {
+      const nuevo = await reenviarOtp(desafio.desafio)
+      setDesafio(nuevo)
+      setCodigo('')
+      setReenvioEn(nuevo.reenvio_en)
+      setAviso(`Te enviamos un código nuevo a ${nuevo.destino}.`)
+    } catch (err) {
+      const otp = datosOtp(err)
+      if (otp?.reiniciar) {
+        volverAlInicio(otp.detail)
+      } else if (otp?.espera_segundos) {
+        setReenvioEn(otp.espera_segundos)
+        setError(otp.detail)
+      } else if (err instanceof ApiError) {
+        setError(err.message)
+      } else {
+        setError('No fue posible reenviar el código. Intenta de nuevo.')
+      }
+    } finally {
+      setReenviando(false)
     }
   }
 
@@ -195,12 +306,99 @@ export function LoginPage() {
 
           <Card className="border-border/70 shadow-xl shadow-black/5">
             <CardHeader>
-              <CardTitle className="text-xl font-bold">Iniciar sesión</CardTitle>
+              <CardTitle className="text-xl font-bold">
+                {desafio ? 'Verifica tu identidad' : 'Iniciar sesión'}
+              </CardTitle>
               <CardDescription>
-                Ingresa con tu correo y contraseña para continuar.
+                {desafio ? (
+                  <>
+                    Enviamos un código de {desafio.digitos} dígitos a{' '}
+                    <span className="font-medium text-foreground">{desafio.destino}</span>.
+                    Vence en {Math.max(1, Math.ceil(desafio.expira_en / 60))} minutos.
+                  </>
+                ) : (
+                  'Ingresa con tu correo y contraseña para continuar.'
+                )}
               </CardDescription>
             </CardHeader>
             <CardContent>
+              {desafio ? (
+                <form onSubmit={onSubmitCodigo} className="flex flex-col gap-5" noValidate>
+                  {aviso && !error && (
+                    <Alert>
+                      <MailCheck />
+                      <AlertDescription>{aviso}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  {error && (
+                    <Alert variant="destructive">
+                      <CircleAlert />
+                      <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  <div className="grid gap-2">
+                    <Label htmlFor="codigo">Código de verificación</Label>
+                    <div className="relative">
+                      <KeyRound className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        id="codigo"
+                        value={codigo}
+                        onChange={(e) => onCambioCodigo(e.target.value)}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]*"
+                        maxLength={desafio.digitos}
+                        autoFocus
+                        disabled={submitting}
+                        placeholder={'•'.repeat(desafio.digitos)}
+                        aria-describedby="codigo-ayuda"
+                        className="pl-9 text-center font-mono text-lg font-semibold tracking-[0.5em]"
+                      />
+                    </div>
+                    <p id="codigo-ayuda" className="text-xs text-muted-foreground">
+                      Revisa también la carpeta de correo no deseado.
+                    </p>
+                  </div>
+
+                  <Button
+                    type="submit"
+                    disabled={submitting || codigo.length !== desafio.digitos}
+                    className="mt-1 w-full"
+                  >
+                    {submitting && <Loader2 className="animate-spin" data-icon="inline-start" />}
+                    {submitting ? 'Verificando…' : 'Verificar'}
+                  </Button>
+
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => volverAlInicio()}
+                      disabled={submitting}
+                    >
+                      <ArrowLeft data-icon="inline-start" />
+                      Volver
+                    </Button>
+                    {desafio.reenvios_restantes > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={reenviar}
+                        disabled={reenviando || submitting || reenvioEn > 0}
+                      >
+                        {reenviando && (
+                          <Loader2 className="animate-spin" data-icon="inline-start" />
+                        )}
+                        {reenvioEn > 0 ? `Reenviar en ${reenvioEn} s` : 'Reenviar código'}
+                      </Button>
+                    )}
+                  </div>
+                </form>
+              ) : (
               <form onSubmit={onSubmit} className="flex flex-col gap-5" noValidate>
                 {aviso && !error && (
                   <Alert>
@@ -258,6 +456,7 @@ export function LoginPage() {
                   )}
                 </Button>
               </form>
+              )}
             </CardContent>
           </Card>
 

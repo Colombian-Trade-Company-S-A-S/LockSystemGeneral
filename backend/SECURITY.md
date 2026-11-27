@@ -77,14 +77,38 @@ Resumen de las medidas de seguridad implementadas y la checklist de despliegue.
   `first_name`, `last_name`, `role`. `is_staff`/`is_superuser`/`groups` no son
   asignables desde la API (sin escalado de privilegios).
 
-## Rate limiting (anti fuerza bruta / abuso)
+## Protección contra abuso (panel e integración)
 
-| Scope      | Límite   | Aplica a                    |
-|------------|----------|-----------------------------|
-| `login`    | 5/min    | obtención y refresh de token |
-| `register` | 10/hora  | alta de cuentas             |
-| `anon`     | 60/hora  | peticiones anónimas         |
-| `user`     | 1000/hora| peticiones autenticadas     |
+Todo vive en [`common/limites.py`](common/limites.py) y se ajusta por variables
+de entorno (`LIMITES_PETICIONES` y siguientes en `core/settings.py`). Los
+contadores van en una tabla de la base (`CACHES['limites']`, la crea
+`createcachetable` en `entrypoint.sh`), así los comparten todos los workers.
+
+| Alcance              | Límite     | Por            | Aplica a                                  |
+|----------------------|------------|----------------|-------------------------------------------|
+| `login`              | 10/min     | IP             | login y cambio de contraseña              |
+| `refresh`            | 30/min     | IP             | renovar el token                          |
+| `anon`               | 60/hora    | IP             | resto de peticiones sin sesión            |
+| `usuario_minuto`     | 120/min    | usuario        | panel (ráfaga)                            |
+| `usuario_hora`       | 3000/hora  | usuario        | panel (total)                             |
+| `integracion_minuto` | 120/min    | API key        | API de integración (ráfaga)               |
+| `integracion`        | 2000/hora  | API key        | API de integración (total)                |
+| `avance`             | 120/min    | usuario o key  | consultar el avance de un lote o un sync (aparte del resto) |
+| `carga_masiva`       | 30/hora    | usuario o key  | enrolar televisores, enrolar estado, validación masiva |
+
+- Pasado un límite se responde **429** en español con los segundos de espera
+  (`Retry-After`); al terminar la ventana se puede seguir.
+- **Bloqueo automático:** 30 rechazos en 10 minutos (seguir disparando después
+  del 429, lo que hace un script) dejan al usuario **inactivo con los tokens
+  revocados**, o a la API key **revocada**, con el evento `bloqueo_por_abuso` en
+  la bitácora. Solo un administrador los reactiva. El superadmin no se bloquea
+  solo; queda el evento.
+- **API keys inválidas:** 20 intentos fallidos desde una IP en 15 minutos dejan
+  esa IP en 429 hasta que termine la ventana, aunque luego use una clave buena.
+- **Tamaño:** una carga masiva admite hasta 5.000 registros y 5 MB (archivo o
+  lista JSON); cualquier petición, hasta 10 MB. Lo que pase se rechaza con 413
+  antes de leerlo.
+- **Desactivar un usuario** revoca sus tokens y libera su sesión en el acto.
 
 ## Cabeceras y transporte
 

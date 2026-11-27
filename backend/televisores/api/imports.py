@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models.functions import Upper
@@ -30,6 +31,32 @@ COLUMNAS = ('mac_address', 'serial_number', 'numero_credito')
 LOTE = 500
 
 
+class CargaDemasiadoGrande(ValueError):
+    """La carga supera CARGA_MAX_FILAS o CARGA_MAX_MB (ver settings)."""
+
+
+def mensaje_max_filas() -> str:
+    return (
+        f'La carga tiene más de {settings.CARGA_MAX_FILAS} registros. '
+        'Divídela en varias más pequeñas.'
+    )
+
+
+def revisar_carga(archivo=None, registros=None) -> None:
+    """Rechaza una carga masiva demasiado grande ANTES de leerla.
+
+    Sin este tope, un archivo o una lista enormes se leen enteros en memoria y
+    pueden tumbar el servidor (informe de seguridad, protección contra abuso).
+    """
+    if archivo is not None and archivo.size > settings.CARGA_MAX_MB * 1024 * 1024:
+        raise CargaDemasiadoGrande(
+            f'El archivo pesa más de {settings.CARGA_MAX_MB} MB. '
+            'Divídelo en varios más pequeños.'
+        )
+    if isinstance(registros, list) and len(registros) > settings.CARGA_MAX_FILAS:
+        raise CargaDemasiadoGrande(mensaje_max_filas())
+
+
 def _normalizar_encabezados(headers: list[str]) -> dict[int, str]:
     """Mapea índice de columna -> nombre de campo reconocido."""
     mapa: dict[int, str] = {}
@@ -40,9 +67,18 @@ def _normalizar_encabezados(headers: list[str]) -> dict[int, str]:
     return mapa
 
 
+def _tope_de_filas() -> int:
+    return settings.CARGA_MAX_FILAS + 1  # + la fila de encabezados
+
+
 def _filas_csv(data: bytes) -> list[list[str]]:
     texto = data.decode('utf-8-sig', errors='replace')
-    return [row for row in csv.reader(io.StringIO(texto))]
+    filas: list[list[str]] = []
+    for row in csv.reader(io.StringIO(texto)):
+        filas.append(row)
+        if len(filas) > _tope_de_filas():
+            raise CargaDemasiadoGrande(mensaje_max_filas())
+    return filas
 
 
 def _filas_xlsx(data: bytes) -> list[list[str]]:
@@ -51,9 +87,15 @@ def _filas_xlsx(data: bytes) -> list[list[str]]:
     wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     ws = wb.active
     filas: list[list[str]] = []
-    for row in ws.iter_rows(values_only=True):
-        filas.append(['' if c is None else str(c) for c in row])
-    wb.close()
+    try:
+        # Se corta al pasar el tope: un .xlsx comprimido puede esconder millones
+        # de filas en pocos MB, y leerlas todas llenaría la memoria.
+        for row in ws.iter_rows(values_only=True):
+            filas.append(['' if c is None else str(c) for c in row])
+            if len(filas) > _tope_de_filas():
+                raise CargaDemasiadoGrande(mensaje_max_filas())
+    finally:
+        wb.close()
     return filas
 
 

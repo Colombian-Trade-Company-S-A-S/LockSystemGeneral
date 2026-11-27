@@ -71,4 +71,10 @@ def user_update(*, user: User, data: dict) -> User:
         user.full_clean(exclude=['password'])
         user.save(update_fields=[*changed, 'updated_at'])
 
+    # Desactivar corta el acceso en el acto: se revocan los tokens ya emitidos y
+    # se libera la sesión. La autenticación ya rechaza a un usuario inactivo,
+    # pero así no queda ningún token vivo si alguien lo reactiva por error.
+    if 'is_active' in changed and not user.is_active:
+        user.cerrar_sesion()
+
     return user

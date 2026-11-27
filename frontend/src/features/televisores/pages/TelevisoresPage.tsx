@@ -131,7 +131,7 @@ export function TelevisoresPage() {
         } catch {
           // transitorio
         }
-      }, 1000)
+      }, 2000) // cada 2 s: tiene su propio límite en el backend (common/limites.py)
     } catch (e) {
       setError((e as Error).message)
       setValidando(false)
