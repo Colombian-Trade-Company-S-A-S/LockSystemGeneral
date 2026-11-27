@@ -224,16 +224,25 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class DesafioOTP(models.Model):
-    """Inicio de sesión a medias: contraseña correcta, falta el código del correo.
+    """Código de un solo uso enviado al correo, pendiente de validar.
+
+    Sirve para dos cosas, que nunca se mezclan (`proposito`):
+    - `login`: inicio de sesión a medias, contraseña correcta y falta el código
+      (users/otp.py).
+    - `clave`: recuperación de contraseña desde el login (users/recuperacion.py).
 
     Existe desde que se manda el código hasta que se valida, vence o se agotan
-    los intentos; entonces se borra. Una cuenta tiene como mucho uno vivo: un
-    nuevo inicio de sesión reemplaza el anterior.
+    los intentos; entonces se borra. Una cuenta tiene como mucho uno vivo por
+    propósito: pedir otro reemplaza el anterior.
 
-    El código NO se guarda: solo su HMAC (users/otp.py). El `id` es lo que el
-    navegador presenta junto al código; es un UUID aleatorio, así que no se
+    El código NO se guarda: solo su HMAC. El `id` es lo que el navegador
+    presenta junto al código en el login; es un UUID aleatorio, así que no se
     puede adivinar el desafío de otra persona.
     """
+
+    class Proposito(models.TextChoices):
+        LOGIN = 'login', _('Inicio de sesión')
+        CLAVE = 'clave', _('Recuperación de contraseña')
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -241,6 +250,16 @@ class DesafioOTP(models.Model):
         verbose_name=_('usuario'),
         on_delete=models.CASCADE,
         related_name='desafios_otp',
+    )
+    # `db_default` además de `default`: la columna llega con una migración y la
+    # base es compartida, así que un servidor con el código anterior (que no
+    # conoce este campo) puede seguir insertando desafíos de login sin romperse.
+    proposito = models.CharField(
+        _('propósito'),
+        max_length=10,
+        choices=Proposito.choices,
+        default=Proposito.LOGIN,
+        db_default=Proposito.LOGIN,
     )
     codigo_hash = models.CharField(_('hash del código'), max_length=64)
     # Navegador que escribió la contraseña: el código solo vale desde ahí (un

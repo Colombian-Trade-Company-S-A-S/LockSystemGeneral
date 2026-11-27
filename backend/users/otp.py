@@ -37,6 +37,8 @@ from common import correo
 
 from .models import DesafioOTP
 
+LOGIN = DesafioOTP.Proposito.LOGIN
+
 logger = logging.getLogger(__name__)
 
 
@@ -120,12 +122,12 @@ def requiere_otp(user) -> bool:
     return (user.role or '').lower() in roles
 
 
-def _hash(desafio_id, codigo: str) -> str:
+def hash_codigo(desafio_id, codigo: str) -> str:
     mensaje = f'{desafio_id}:{codigo}'.encode()
     return hmac.new(settings.SECRET_KEY.encode(), mensaje, hashlib.sha256).hexdigest()
 
 
-def _nuevo_codigo() -> str:
+def nuevo_codigo() -> str:
     return f'{secrets.randbelow(10 ** settings.OTP_DIGITOS):0{settings.OTP_DIGITOS}d}'
 
 
@@ -190,7 +192,7 @@ def _enviar(desafio: DesafioOTP, codigo: str, etiqueta: str) -> None:
         raise OTPNoEnviado() from e
 
 
-def _auditar(accion: str, contexto, user, *, ok: bool, **detalle) -> None:
+def auditar(accion: str, contexto, user, *, ok: bool, **detalle) -> None:
     from auditoria.models import Evento
     from auditoria.services import registrar
 
@@ -209,34 +211,36 @@ def _auditar(accion: str, contexto, user, *, ok: bool, **detalle) -> None:
 def iniciar(user, dispositivo: str, etiqueta: str, contexto) -> DesafioOTP:
     """Contraseña ya validada: crea el desafío y manda el código."""
     # Uno vivo por cuenta: el inicio de sesión nuevo reemplaza al anterior.
-    DesafioOTP.objects.filter(user=user).delete()
+    DesafioOTP.objects.filter(user=user, proposito=LOGIN).delete()
 
     ahora = timezone.now()
     desafio = DesafioOTP(
         user=user,
         dispositivo=dispositivo,
+        proposito=LOGIN,
         expira=ahora + timedelta(minutes=settings.OTP_MINUTOS),
         enviado=ahora,
     )
-    codigo = _nuevo_codigo()
-    desafio.codigo_hash = _hash(desafio.id, codigo)
+    codigo = nuevo_codigo()
+    desafio.codigo_hash = hash_codigo(desafio.id, codigo)
     desafio.save()
 
     try:
         _enviar(desafio, codigo, etiqueta)
     except OTPNoEnviado:
         desafio.delete()
-        _auditar('otp_enviado', contexto, user, ok=False, motivo='correo_no_enviado')
+        auditar('otp_enviado', contexto, user, ok=False, motivo='correo_no_enviado')
         raise
-    _auditar('otp_enviado', contexto, user, ok=True, destino=enmascarar(user.email))
+    auditar('otp_enviado', contexto, user, ok=True, destino=enmascarar(user.email))
     return desafio
 
 
 def _vigente(desafio_id, dispositivo: str) -> DesafioOTP:
     """El desafío, si existe, no venció y lo presenta el mismo navegador."""
     try:
+        # Solo desafíos de login: un código de recuperación no abre sesión.
         desafio = DesafioOTP.objects.select_related('user', 'user__empresa').get(
-            pk=desafio_id
+            pk=desafio_id, proposito=LOGIN
         )
     except (DesafioOTP.DoesNotExist, ValidationError, ValueError, TypeError):
         raise OTPVencido() from None
@@ -265,8 +269,8 @@ def reenviar(desafio_id, dispositivo: str, etiqueta: str, contexto) -> DesafioOT
         raise OTPSinReenvios()
 
     ahora = timezone.now()
-    codigo = _nuevo_codigo()
-    desafio.codigo_hash = _hash(desafio.id, codigo)
+    codigo = nuevo_codigo()
+    desafio.codigo_hash = hash_codigo(desafio.id, codigo)
     desafio.enviado = ahora
     desafio.expira = ahora + timedelta(minutes=settings.OTP_MINUTOS)
     desafio.intentos = 0  # código nuevo, intentos nuevos (el total sigue acotado)
@@ -276,10 +280,10 @@ def reenviar(desafio_id, dispositivo: str, etiqueta: str, contexto) -> DesafioOT
     try:
         _enviar(desafio, codigo, etiqueta)
     except OTPNoEnviado:
-        _auditar('otp_enviado', contexto, desafio.user, ok=False,
+        auditar('otp_enviado', contexto, desafio.user, ok=False,
                  motivo='correo_no_enviado', reenvio=desafio.reenvios)
         raise
-    _auditar('otp_enviado', contexto, desafio.user, ok=True,
+    auditar('otp_enviado', contexto, desafio.user, ok=True,
              destino=enmascarar(desafio.user.email), reenvio=desafio.reenvios)
     return desafio
 
@@ -296,19 +300,19 @@ def verificar(desafio_id, codigo: str, dispositivo: str, contexto):
     ).update(intentos=F('intentos') + 1)
     if not reservado:
         desafio.delete()
-        _auditar('otp_verificacion', contexto, user, ok=False, motivo='intentos_agotados')
+        auditar('otp_verificacion', contexto, user, ok=False, motivo='intentos_agotados')
         raise OTPAgotado()
 
     codigo = (codigo or '').strip()
     correcto = (
         len(codigo) == settings.OTP_DIGITOS
         and codigo.isdigit()
-        and hmac.compare_digest(desafio.codigo_hash, _hash(desafio.pk, codigo))
+        and hmac.compare_digest(desafio.codigo_hash, hash_codigo(desafio.pk, codigo))
     )
     if not correcto:
         desafio.refresh_from_db(fields=['intentos'])
         restantes = settings.OTP_INTENTOS - desafio.intentos
-        _auditar('otp_verificacion', contexto, user, ok=False,
+        auditar('otp_verificacion', contexto, user, ok=False,
                  motivo='codigo_incorrecto', intentos_restantes=max(restantes, 0))
         if restantes <= 0:
             desafio.delete()
@@ -323,5 +327,5 @@ def verificar(desafio_id, codigo: str, dispositivo: str, contexto):
     borrados, _ = DesafioOTP.objects.filter(pk=desafio.pk).delete()
     if not borrados:
         raise OTPVencido()
-    _auditar('otp_verificacion', contexto, user, ok=True)
+    auditar('otp_verificacion', contexto, user, ok=True)
     return user

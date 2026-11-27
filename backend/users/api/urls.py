@@ -11,6 +11,8 @@ from .views import (
     MeView,
     OtpReenviarView,
     OtpVerificarView,
+    RecuperarConfirmarView,
+    RecuperarSolicitarView,
     RefreshView,
 )
 
@@ -25,6 +27,13 @@ urlpatterns = [
     # Segundo factor: el código que llega al correo (users/otp.py).
     path('auth/otp/', OtpVerificarView.as_view(), name='otp_verificar'),
     path('auth/otp/reenviar/', OtpReenviarView.as_view(), name='otp_reenviar'),
+    # Olvidé mi contraseña: código al correo + contraseña nueva (users/recuperacion.py).
+    path('auth/recuperar/', RecuperarSolicitarView.as_view(), name='recuperar_solicitar'),
+    path(
+        'auth/recuperar/confirmar/',
+        RecuperarConfirmarView.as_view(),
+        name='recuperar_confirmar',
+    ),
     path('auth/token/refresh/', RefreshView.as_view(), name='token_refresh'),
     path('auth/token/verify/', TokenVerifyView.as_view(), name='token_verify'),
     path('auth/logout/', LogoutView.as_view(), name='logout'),

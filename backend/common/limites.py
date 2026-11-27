@@ -32,8 +32,13 @@ from django.db import DatabaseError
 from django.http import JsonResponse
 from rest_framework.exceptions import Throttled
 from rest_framework.throttling import BaseThrottle
-from rest_framework.views import exception_handler
 
+# OJO: aquí NO se importa `rest_framework.views`. Este módulo también trae el
+# middleware LimiteTamanoPeticion, y gunicorn carga los middleware ANTES que
+# cualquier vista: si este archivo importara rest_framework.views, esa clase
+# pediría DEFAULT_THROTTLE_CLASSES (que viven aquí) con este módulo a medio
+# cargar -> import circular y el worker no arranca. Pasó en el deploy del
+# 2026-11-27; lo cubre common/test_arranque.py.
 from common.red import ip_cliente
 
 logger = logging.getLogger(__name__)
@@ -317,6 +322,8 @@ def _texto_espera(segundos: int) -> str:
 
 def manejar_excepcion(exc, context):
     """El manejador de DRF, con el 429 explicado en español."""
+    from rest_framework.views import exception_handler  # ver nota de los imports
+
     respuesta = exception_handler(exc, context)
     if isinstance(exc, Throttled) and respuesta is not None:
         espera = max(1, math.ceil(exc.wait or 1))

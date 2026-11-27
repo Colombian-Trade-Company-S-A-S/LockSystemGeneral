@@ -143,6 +143,8 @@ sigue la clave de desarrollo. Ver [SECURITY.md](SECURITY.md).
 | POST   | `/api/auth/token/`                     | Iniciar sesión (email + contraseña)  |
 | POST   | `/api/auth/otp/`                       | Validar el código del correo         |
 | POST   | `/api/auth/otp/reenviar/`              | Pedir otro código                    |
+| POST   | `/api/auth/recuperar/`                 | Olvidé mi contraseña: pedir código   |
+| POST   | `/api/auth/recuperar/confirmar/`       | Código + contraseña nueva            |
 | POST   | `/api/auth/logout/`                    | Cerrar la propia sesión              |
 | POST   | `/api/usuarios/{id}/cerrar-sesion/`    | Cerrar la sesión de otro (admin)     |
 
@@ -160,6 +162,14 @@ les manda un código de 6 dígitos al correo. Los tokens salen al enviar
 `X-Device-Id`). El código vence en 5 minutos, admite 5 intentos y se puede
 reenviar 3 veces con 60 s de espera. Si el correo no sale, responde 503 y no
 deja entrar. Ver `users/otp.py`.
+
+**Recuperar contraseña.** `/api/auth/recuperar/` con `{"email"}` responde
+siempre lo mismo (no revela qué correos existen) y, si la cuenta está activa,
+manda un código desde el mismo buzón. `/api/auth/recuperar/confirmar/` con
+`{"email", "codigo", "password"}` cambia la clave, cierra todas las sesiones de
+la cuenta y le avisa al dueño por correo. Mismos plazos que el OTP, un error
+genérico para cualquier fallo del código y un tope de
+`RECUPERACION_MAX_POR_HORA` correos por cuenta (5). Ver `users/recuperacion.py`.
 
 ### Autenticación
 

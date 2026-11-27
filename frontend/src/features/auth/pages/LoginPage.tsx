@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Timer,
 } from 'lucide-react'
+import { RecuperarClave } from '@/features/auth/components/RecuperarClave'
 import { useAuth } from '@/features/auth/context/auth-context'
 import type { DesafioOtp, OtpErrorData } from '@/features/auth/types'
 import { config } from '@/lib/config'
@@ -108,6 +109,20 @@ export function LoginPage() {
   const [reenvioEn, setReenvioEn] = useState(0)
   const [reenviando, setReenviando] = useState(false)
 
+  // "¿Olvidaste tu contraseña?": la tarjeta pasa a RecuperarClave. Al volver,
+  // si la clave se cambió, se avisa aquí (`exito`).
+  const [recuperando, setRecuperando] = useState(false)
+  const [exito, setExito] = useState<string | null>(null)
+
+  function terminarRecuperacion(correo: string, mensaje?: string) {
+    setRecuperando(false)
+    setEmail(correo)
+    setPassword('')
+    setError(null)
+    setAviso(null)
+    setExito(mensaje ?? null)
+  }
+
   // Cuenta atrás para poder pedir otro código (la espera la impone el backend;
   // esto solo evita que el botón invite a algo que va a rechazar).
   useEffect(() => {
@@ -147,6 +162,7 @@ export function LoginPage() {
     e.preventDefault()
     setError(null)
     setAviso(null)
+    setExito(null)
     setSubmitting(true)
     try {
       const pendiente = await login(email, password)
@@ -305,6 +321,10 @@ export function LoginPage() {
           </div>
 
           <Card className="border-border/70 shadow-xl shadow-black/5">
+            {recuperando ? (
+              <RecuperarClave emailInicial={email} onVolver={terminarRecuperacion} />
+            ) : (
+            <>
             <CardHeader>
               <CardTitle className="text-xl font-bold">
                 {desafio ? 'Verifica tu identidad' : 'Iniciar sesión'}
@@ -400,6 +420,13 @@ export function LoginPage() {
                 </form>
               ) : (
               <form onSubmit={onSubmit} className="flex flex-col gap-5" noValidate>
+                {exito && !error && (
+                  <Alert>
+                    <CheckCircle2 />
+                    <AlertDescription>{exito}</AlertDescription>
+                  </Alert>
+                )}
+
                 {aviso && !error && (
                   <Alert>
                     <Timer />
@@ -433,7 +460,21 @@ export function LoginPage() {
                 </div>
 
                 <div className="grid gap-2">
-                  <Label htmlFor="password">Contraseña</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="password">Contraseña</Label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null)
+                        setAviso(null)
+                        setExito(null)
+                        setRecuperando(true)
+                      }}
+                      className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  </div>
                   <PasswordInput
                     id="password"
                     conCandado
@@ -458,6 +499,8 @@ export function LoginPage() {
               </form>
               )}
             </CardContent>
+            </>
+            )}
           </Card>
 
           <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">

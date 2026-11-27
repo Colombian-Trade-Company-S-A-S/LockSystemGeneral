@@ -38,6 +38,13 @@ ACCIONES: dict[str, tuple[str, str]] = {
     # son la misma acción con resultado `fallo`, como el resto del catálogo.
     'otp_enviado': (Categoria.AUTENTICACION, 'Código de verificación enviado'),
     'otp_verificacion': (Categoria.AUTENTICACION, 'Validación del código de verificación'),
+    # Recuperar contraseña desde el login (users/recuperacion.py).
+    'recuperacion_solicitada': (
+        Categoria.AUTENTICACION, 'Recuperación de contraseña: código enviado',
+    ),
+    'password_restablecida': (
+        Categoria.AUTENTICACION, 'Contraseña restablecida con código de recuperación',
+    ),
     'bloqueo_por_abuso': (
         Categoria.AUTENTICACION, 'Bloqueo automático por exceso de peticiones',
     ),

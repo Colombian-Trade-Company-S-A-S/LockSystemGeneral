@@ -80,4 +80,15 @@ export interface OtpErrorData {
   espera_segundos?: number
 }
 
+/**
+ * Respuesta al pedir el código de recuperación. Es la MISMA exista o no la
+ * cuenta (el backend no revela qué correos están registrados).
+ */
+export interface RecuperacionSolicitada {
+  detail: string
+  digitos: number
+  expira_en: number
+  reenvio_en: number
+}
+
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated'

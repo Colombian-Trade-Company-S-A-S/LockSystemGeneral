@@ -9,6 +9,7 @@ import type {
   AuthTokens,
   DesafioOtp,
   LoginResponse,
+  RecuperacionSolicitada,
   User,
 } from '@/features/auth/types'
 
@@ -57,6 +58,29 @@ export const authApi = {
       method: 'POST',
       auth: false,
       body: JSON.stringify({ desafio }),
+    }),
+
+  /**
+   * Olvidé mi contraseña, paso 1: si el correo está registrado le llega un
+   * código. La respuesta es igual exista o no (llamarla otra vez = reenviar).
+   */
+  recuperarSolicitar: (email: string): Promise<RecuperacionSolicitada> =>
+    apiFetch<RecuperacionSolicitada>(config.endpoints.recuperarSolicitar, {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ email }),
+    }),
+
+  /** Paso 2: código + contraseña nueva. No abre sesión: luego se entra normal. */
+  recuperarConfirmar: (
+    email: string,
+    codigo: string,
+    password: string,
+  ): Promise<{ detail: string }> =>
+    apiFetch<{ detail: string }>(config.endpoints.recuperarConfirmar, {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ email, codigo, password }),
     }),
 
   /** Perfil del usuario autenticado. */

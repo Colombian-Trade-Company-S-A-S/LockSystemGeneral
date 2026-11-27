@@ -34,6 +34,9 @@ export const config = {
     // Segundo factor: validar el código del correo y pedir otro.
     otpVerificar: '/api/auth/otp/',
     otpReenviar: '/api/auth/otp/reenviar/',
+    // Olvidé mi contraseña: pedir el código y confirmarlo con la clave nueva.
+    recuperarSolicitar: '/api/auth/recuperar/',
+    recuperarConfirmar: '/api/auth/recuperar/confirmar/',
     refresh: '/api/auth/token/refresh/',
     logout: '/api/auth/logout/',
     changePassword: '/api/auth/password/',

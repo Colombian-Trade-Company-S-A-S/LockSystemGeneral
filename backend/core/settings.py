@@ -360,6 +360,10 @@ OTP_MINUTOS = int(os.getenv('OTP_MINUTOS', '5'))           # vigencia del códig
 OTP_INTENTOS = int(os.getenv('OTP_INTENTOS', '5'))         # por código enviado
 OTP_REENVIOS = int(os.getenv('OTP_REENVIOS', '3'))         # por inicio de sesión
 OTP_REENVIO_SEGUNDOS = int(os.getenv('OTP_REENVIO_SEGUNDOS', '60'))
+# Recuperar contraseña (users/recuperacion.py): usa el mismo código, vigencia,
+# intentos y espera que el OTP. Además, un tope de correos por cuenta y hora
+# para que el formulario no sirva para llenarle el buzón a alguien.
+RECUPERACION_MAX_POR_HORA = int(os.getenv('RECUPERACION_MAX_POR_HORA', '5'))
 
 # Los tests NUNCA toman el segundo factor ni las credenciales de correo del
 # .env: con las reales, cada test que inicia sesión mandaría un correo de
@@ -481,6 +485,8 @@ LIMITES_PETICIONES = {
     # Validar y reenviar el código de verificación, por IP. Cada código tiene
     # además su propio tope de intentos (OTP_INTENTOS).
     'otp': os.getenv('LIMITE_OTP', '10/min'),
+    # Recuperar contraseña (pedir el código y confirmarlo), por IP.
+    'recuperar': os.getenv('LIMITE_RECUPERAR', '10/min'),
     'register': os.getenv('LIMITE_REGISTRO', '10/hour'),
     # Usuario del panel: ráfaga por minuto y total por hora.
     'usuario_minuto': os.getenv('LIMITE_USUARIO_MINUTO', '120/min'),

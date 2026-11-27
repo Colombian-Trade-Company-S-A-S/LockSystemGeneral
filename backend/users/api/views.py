@@ -26,7 +26,7 @@ from users.authentication import (
     empresa_inactiva,
     token_esta_revocado,
 )
-from users import otp
+from users import otp, recuperacion
 from users.permissions import IsAdminRole
 from users.session import (
     abrir_sesion,
@@ -213,6 +213,48 @@ class OtpReenviarView(_PasoDeLogin):
         except otp.OTPError as e:
             return Response(e.cuerpo(), status=e.status)
         return Response(otp.respuesta(desafio))
+
+
+class RecuperarSolicitarView(_PasoDeLogin):
+    """Olvidé mi contraseña, paso 1: manda un código al correo si la cuenta existe.
+
+    Responde lo mismo exista o no: no sirve para averiguar qué correos hay.
+    """
+
+    throttle_scope = 'recuperar'
+
+    def post(self, request):
+        try:
+            cuerpo = recuperacion.solicitar(
+                str(_datos(request).get('email') or ''), dispositivo_de(request),
+                describir_dispositivo(request), Contexto.de(request),
+            )
+        except otp.OTPError as e:
+            return Response(e.cuerpo(), status=e.status)
+        return Response(cuerpo)
+
+
+class RecuperarConfirmarView(_PasoDeLogin):
+    """Olvidé mi contraseña, paso 2: código + contraseña nueva."""
+
+    throttle_scope = 'recuperar'
+
+    def post(self, request):
+        datos = _datos(request)
+        try:
+            recuperacion.confirmar(
+                str(datos.get('email') or ''), str(datos.get('codigo') or ''),
+                str(datos.get('password') or ''), dispositivo_de(request),
+                describir_dispositivo(request), Contexto.de(request),
+            )
+        except otp.OTPError as e:
+            return Response(e.cuerpo(), status=e.status)
+        except recuperacion.ClaveNoValida as e:
+            # Mismo formato que el resto de validaciones de DRF: {campo: [..]}.
+            return Response({'password': e.mensajes}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'detail': 'Listo, tu contraseña se cambió. Inicia sesión con la nueva.',
+        })
 
 
 class RevocationAwareTokenRefreshSerializer(TokenRefreshSerializer):
